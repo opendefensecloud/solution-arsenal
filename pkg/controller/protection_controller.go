@@ -8,10 +8,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -19,50 +22,75 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"go.opendefense.cloud/solar/api/solar"
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
 
-// ProtectionReconciler releases protection finalizers that no referrer accounts for.
+// blockedRecheckInterval is how often a blocked deletion is looked at again. Referrer
+// events drive the normal case; the interval covers what has no event of its own, such
+// as a ReferenceGrant that was withdrawn.
+const blockedRecheckInterval = 2 * time.Minute
+
+// Short names for the protection finalizers.
+const (
+	componentVersionRefFinalizer = solar.ComponentVersionProtectionFinalizer
+	releaseRefFinalizer          = solar.ReleaseProtectionFinalizer
+	registryRefFinalizer         = solar.RegistryProtectionFinalizer
+)
+
+// ProtectionReconciler keeps ComponentVersions, Releases and Registries from being
+// deleted while something references them.
 //
-// Referrers add a protection finalizer to what they reference, and release it when they
-// are deleted. A referrer that switches to another object cannot release the one it left:
-// its reconcile only sees the new reference. These controllers run on the protected side
-// instead. They watch the referrers, enqueue both the old and the new reference of an
-// update, and drop the finalizer from any object that no active referrer still references.
-// This also releases finalizers leaked before they existed.
+// The apiserver puts the protection finalizer on each of them at creation, and this
+// reconciler is the only one to remove it: once the object is being deleted and no
+// referrer is left. Referrers do not touch the finalizer, so a referrer that switches
+// to another object needs no handling at all (#948).
 type ProtectionReconciler struct {
 	client.Client
+	// APIReader reads from the API server. It confirms that an object is unreferenced
+	// before its finalizer is removed, so a referrer the cache has not seen yet counts.
+	APIReader client.Reader
+	Recorder  events.EventRecorder
 }
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=componentversions;releases;registries,verbs=get;list;watch;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=profiles;releasebindings;targets;registrybindings,verbs=get;list;watch
+//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=profiles;releasebindings;targets;registrybindings;referencegrants,verbs=get;list;watch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // protection describes one protection finalizer: the kind it protects and who refers to it.
 type protection struct {
-	name       string
-	finalizer  string
-	newObject  func() client.Object
-	referenced func(ctx context.Context, c client.Client, obj client.Object) (bool, error)
-	referrers  []referrer
+	name      string
+	kind      string
+	finalizer string
+	newObject func() client.Object
+	referrers []referrer
 }
 
-// referrer is a kind that holds a protection, with the objects one of them references.
+// referrer is a kind that references a protected kind.
 type referrer struct {
-	object client.Object
-	refs   func(obj client.Object) []types.NamespacedName
+	kind    string
+	object  client.Object
+	newList func() client.ObjectList
+	// refs returns what obj references.
+	refs func(obj client.Object) []types.NamespacedName
+	// granted is set if a reference may leave the referrer's namespace. Such a reference
+	// only counts while a ReferenceGrant permits it: granted reports whether grant lets
+	// this kind, from fromNamespace, reference the protected kind.
+	granted func(grant *solarv1alpha1.ReferenceGrant, fromNamespace string) bool
 }
 
 func protections() []protection {
 	return []protection{
 		{
 			name:      "componentversion-protection",
-			finalizer: componentVersionRefFinalizer,
+			kind:      "ComponentVersion",
+			finalizer: solar.ComponentVersionProtectionFinalizer,
 			newObject: func() client.Object { return &solarv1alpha1.ComponentVersion{} },
-			referenced: func(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
-				return componentVersionReferenced(ctx, c, obj.(*solarv1alpha1.ComponentVersion), nil)
-			},
 			referrers: []referrer{{
-				object: &solarv1alpha1.Release{},
+				kind:    "Release",
+				object:  &solarv1alpha1.Release{},
+				newList: func() client.ObjectList { return &solarv1alpha1.ReleaseList{} },
+				granted: grantPermitsComponentVersionAccess,
 				refs: func(obj client.Object) []types.NamespacedName {
 					rel := obj.(*solarv1alpha1.Release)
 					return nonEmpty(cmp.Or(rel.Spec.ComponentVersionRef.Namespace, rel.Namespace), rel.Spec.ComponentVersionRef.Name)
@@ -71,21 +99,23 @@ func protections() []protection {
 		},
 		{
 			name:      "release-protection",
-			finalizer: releaseRefFinalizer,
+			kind:      "Release",
+			finalizer: solar.ReleaseProtectionFinalizer,
 			newObject: func() client.Object { return &solarv1alpha1.Release{} },
-			referenced: func(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
-				return releaseReferenced(ctx, c, obj.(*solarv1alpha1.Release), nil, nil)
-			},
 			referrers: []referrer{
 				{
-					object: &solarv1alpha1.Profile{},
+					kind:    "Profile",
+					object:  &solarv1alpha1.Profile{},
+					newList: func() client.ObjectList { return &solarv1alpha1.ProfileList{} },
 					refs: func(obj client.Object) []types.NamespacedName {
 						p := obj.(*solarv1alpha1.Profile)
 						return nonEmpty(p.Namespace, p.Spec.ReleaseRef.Name)
 					},
 				},
 				{
-					object: &solarv1alpha1.ReleaseBinding{},
+					kind:    "ReleaseBinding",
+					object:  &solarv1alpha1.ReleaseBinding{},
+					newList: func() client.ObjectList { return &solarv1alpha1.ReleaseBindingList{} },
 					refs: func(obj client.Object) []types.NamespacedName {
 						rb := obj.(*solarv1alpha1.ReleaseBinding)
 						return nonEmpty(rb.Namespace, rb.Spec.ReleaseRef.Name)
@@ -95,21 +125,26 @@ func protections() []protection {
 		},
 		{
 			name:      "registry-protection",
-			finalizer: registryRefFinalizer,
+			kind:      "Registry",
+			finalizer: solar.RegistryProtectionFinalizer,
 			newObject: func() client.Object { return &solarv1alpha1.Registry{} },
-			referenced: func(ctx context.Context, c client.Client, obj client.Object) (bool, error) {
-				return registryReferenced(ctx, c, obj.(*solarv1alpha1.Registry), nil, nil)
-			},
 			referrers: []referrer{
 				{
-					object: &solarv1alpha1.Target{},
+					kind:    "Target",
+					object:  &solarv1alpha1.Target{},
+					newList: func() client.ObjectList { return &solarv1alpha1.TargetList{} },
+					granted: func(grant *solarv1alpha1.ReferenceGrant, fromNamespace string) bool {
+						return grantPermitsRegistryAccess(grant, "Target", fromNamespace)
+					},
 					refs: func(obj client.Object) []types.NamespacedName {
 						t := obj.(*solarv1alpha1.Target)
 						return nonEmpty(cmp.Or(t.Spec.RenderRegistryRef.Namespace, t.Namespace), t.Spec.RenderRegistryRef.Name)
 					},
 				},
 				{
-					object: &solarv1alpha1.RegistryBinding{},
+					kind:    "RegistryBinding",
+					object:  &solarv1alpha1.RegistryBinding{},
+					newList: func() client.ObjectList { return &solarv1alpha1.RegistryBindingList{} },
 					refs: func(obj client.Object) []types.NamespacedName {
 						rb := obj.(*solarv1alpha1.RegistryBinding)
 						return nonEmpty(rb.Namespace, rb.Spec.RegistryRef.Name)
@@ -136,7 +171,7 @@ func (r *ProtectionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			b = b.Watches(ref.object, enqueueReferenced(ref.refs))
 		}
 		if err := b.Complete(reconcile.Func(func(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-			return reconcile.Result{}, r.release(ctx, p, req.NamespacedName)
+			return r.reconcile(ctx, p, req.NamespacedName)
 		})); err != nil {
 			return fmt.Errorf("failed to set up %s controller: %w", p.name, err)
 		}
@@ -145,26 +180,102 @@ func (r *ProtectionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return nil
 }
 
-// release drops p's finalizer from the object at key unless an active referrer still
-// references it.
-func (r *ProtectionReconciler) release(ctx context.Context, p protection, key types.NamespacedName) error {
+func (r *ProtectionReconciler) reconcile(ctx context.Context, p protection, key types.NamespacedName) (reconcile.Result, error) {
 	obj := p.newObject()
 	if err := r.Get(ctx, key, obj); err != nil {
-		return client.IgnoreNotFound(err)
+		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
-	if !slices.Contains(obj.GetFinalizers(), p.finalizer) {
-		return nil
+	has := slices.Contains(obj.GetFinalizers(), p.finalizer)
+
+	if obj.GetDeletionTimestamp().IsZero() {
+		if has {
+			return reconcile.Result{}, nil
+		}
+		// Created before the apiserver added the finalizer.
+		return reconcile.Result{}, patchFinalizers(ctx, r.Client, obj, append(slices.Clone(obj.GetFinalizers()), p.finalizer))
 	}
-	referenced, err := p.referenced(ctx, r.Client, obj)
-	if err != nil || referenced {
-		return err
+	if !has {
+		return reconcile.Result{}, nil
 	}
 
-	return dropFinalizer(ctx, r.Client, obj, p.finalizer)
+	// The cache answers the common case. Only if it knows no referrer is the API server
+	// asked, so a referrer created a moment ago still counts.
+	for _, reader := range []client.Reader{r.Client, r.APIReader} {
+		by, err := referencedBy(ctx, reader, p, obj)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		if by != "" {
+			if r.Recorder != nil {
+				r.Recorder.Eventf(obj, nil, corev1.EventTypeNormal, "DeletionBlocked", "Delete",
+					"%s is still referenced by %s", p.kind, by)
+			}
+
+			return reconcile.Result{RequeueAfter: blockedRecheckInterval}, nil
+		}
+	}
+
+	return reconcile.Result{}, dropFinalizer(ctx, r.Client, obj, p.finalizer)
 }
 
-// enqueueReferenced enqueues what a referrer references. An update enqueues the old
-// reference too: that is the object a switch leaves behind.
+// referencedBy names a referrer of obj, or returns "" if there is none.
+//
+// A referrer is an object whose spec names obj. It counts until it is gone from the API,
+// also while it is being deleted. A reference into another namespace counts only while a
+// ReferenceGrant permits it, so nobody can hold an object they may not use.
+func referencedBy(ctx context.Context, c client.Reader, p protection, obj client.Object) (string, error) {
+	key := client.ObjectKeyFromObject(obj)
+	for _, ref := range p.referrers {
+		list := ref.newList()
+		var opts []client.ListOption
+		if ref.granted == nil {
+			opts = append(opts, client.InNamespace(key.Namespace))
+		}
+		if err := c.List(ctx, list, opts...); err != nil {
+			return "", fmt.Errorf("failed to list %ss for %s protection: %w", ref.kind, p.kind, err)
+		}
+		var found string
+		err := apimeta.EachListItem(list, func(o runtime.Object) error {
+			item := o.(client.Object)
+			if found != "" || !slices.Contains(ref.refs(item), key) {
+				return nil
+			}
+			if item.GetNamespace() != key.Namespace {
+				granted, err := referenceGranted(ctx, c, key.Namespace, item.GetNamespace(), ref.granted)
+				if err != nil || !granted {
+					return err
+				}
+			}
+			found = fmt.Sprintf("%s %s/%s", ref.kind, item.GetNamespace(), item.GetName())
+
+			return nil
+		})
+		if err != nil || found != "" {
+			return found, err
+		}
+	}
+
+	return "", nil
+}
+
+// referenceGranted reports whether a ReferenceGrant in toNamespace permits, by permits, a
+// reference from fromNamespace.
+func referenceGranted(ctx context.Context, c client.Reader, toNamespace, fromNamespace string, permits func(*solarv1alpha1.ReferenceGrant, string) bool) (bool, error) {
+	grants := &solarv1alpha1.ReferenceGrantList{}
+	if err := c.List(ctx, grants, client.InNamespace(toNamespace)); err != nil {
+		return false, fmt.Errorf("failed to list ReferenceGrants in %s: %w", toNamespace, err)
+	}
+	for i := range grants.Items {
+		if permits(&grants.Items[i], fromNamespace) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// enqueueReferenced enqueues what a referrer references when the referrer goes away or
+// changes. An update enqueues the old reference too: that is the object a switch leaves.
 func enqueueReferenced(refs func(client.Object) []types.NamespacedName) handler.EventHandler {
 	add := func(q workqueue.TypedRateLimitingInterface[reconcile.Request], objs ...client.Object) {
 		for _, obj := range objs {
@@ -184,143 +295,28 @@ func enqueueReferenced(refs func(client.Object) []types.NamespacedName) handler.
 	}
 }
 
-// dropFinalizer removes finalizer from obj. The patch is locked to the version of obj the
-// caller found unreferenced, so it conflicts, and the caller retries, if obj changed since:
-// a finalizer that was released and added back in between is not removed.
+// dropFinalizer removes finalizer from obj.
 func dropFinalizer(ctx context.Context, c client.Client, obj client.Object, finalizer string) error {
-	patched, ok := obj.DeepCopyObject().(client.Object)
-	if !ok {
-		return fmt.Errorf("cannot copy %T", obj)
+	kept := slices.DeleteFunc(slices.Clone(obj.GetFinalizers()), func(s string) bool { return s == finalizer })
+	if err := patchFinalizers(ctx, c, obj, kept); err != nil {
+		return err
 	}
-	patched.SetFinalizers(slices.DeleteFunc(patched.GetFinalizers(), func(s string) bool { return s == finalizer }))
-	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{})); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-
-		return fmt.Errorf("failed to remove finalizer %s from %s: %w", finalizer, client.ObjectKeyFromObject(obj), err)
-	}
-
 	ctrl.LoggerFrom(ctx).V(1).Info("Removed protection finalizer", "finalizer", finalizer, "object", client.ObjectKeyFromObject(obj))
 
 	return nil
 }
 
-// componentVersionReferenced reports whether an active Release other than skip references cv.
-func componentVersionReferenced(ctx context.Context, c client.Client, cv *solarv1alpha1.ComponentVersion, skip *solarv1alpha1.Release) (bool, error) {
-	releases := &solarv1alpha1.ReleaseList{}
-	if err := c.List(ctx, releases, client.MatchingFields{indexReleaseByCVRef: cv.Namespace + "/" + cv.Name}); err != nil {
-		return false, fmt.Errorf("failed to list Releases for ComponentVersion finalizer check: %w", err)
+// patchFinalizers sets the finalizers of obj. The patch is locked to the version of obj
+// the caller looked at, so it conflicts, and the caller retries, if obj changed since.
+func patchFinalizers(ctx context.Context, c client.Client, obj client.Object, finalizers []string) error {
+	patched, ok := obj.DeepCopyObject().(client.Object)
+	if !ok {
+		return fmt.Errorf("cannot copy %T", obj)
 	}
-	for _, rel := range releases.Items {
-		if skip != nil && rel.Name == skip.Name && rel.Namespace == skip.Namespace {
-			continue
-		}
-		if rel.DeletionTimestamp.IsZero() {
-			return true, nil
-		}
+	patched.SetFinalizers(finalizers)
+	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{})); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to update the finalizers of %s: %w", client.ObjectKeyFromObject(obj), err)
 	}
 
-	return false, nil
-}
-
-// releaseReferenced reports whether a Profile other than skipProfile, or a ReleaseBinding
-// other than skipBinding, still references release.
-//
-// A deleting Profile that still holds profileFinalizer counts: the Profile controller
-// releases the Release itself once its bindings are gone. A binding counts unless it is
-// deleting or its owning Profile is gone or deleting (garbage collection removes it).
-func releaseReferenced(ctx context.Context, c client.Client, release *solarv1alpha1.Release, skipProfile *solarv1alpha1.Profile, skipBinding *solarv1alpha1.ReleaseBinding) (bool, error) {
-	profiles := &solarv1alpha1.ProfileList{}
-	if err := c.List(ctx, profiles,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexProfileByReleaseName: release.Name},
-	); err != nil {
-		return false, fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
-	}
-	for _, p := range profiles.Items {
-		if skipProfile != nil && p.Name == skipProfile.Name {
-			continue
-		}
-		if p.DeletionTimestamp.IsZero() || slices.Contains(p.Finalizers, profileFinalizer) {
-			return true, nil
-		}
-	}
-
-	bindings := &solarv1alpha1.ReleaseBindingList{}
-	if err := c.List(ctx, bindings,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexReleaseBindingReleaseName: release.Name},
-	); err != nil {
-		return false, fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
-	}
-	// Owner Profiles by name; nil means gone or deleting.
-	owners := map[string]*solarv1alpha1.Profile{}
-	for _, rb := range bindings.Items {
-		if skipBinding != nil && rb.Name == skipBinding.Name {
-			continue
-		}
-		if !rb.DeletionTimestamp.IsZero() {
-			continue
-		}
-		owner := metav1.GetControllerOf(&rb)
-		if owner == nil || owner.Kind != "Profile" || owner.APIVersion != solarv1alpha1.SchemeGroupVersion.String() {
-			return true, nil
-		}
-		if _, seen := owners[owner.Name]; !seen {
-			p := &solarv1alpha1.Profile{}
-			err := c.Get(ctx, types.NamespacedName{Name: owner.Name, Namespace: rb.Namespace}, p)
-			switch {
-			case apierrors.IsNotFound(err) || (err == nil && !p.DeletionTimestamp.IsZero()):
-				owners[owner.Name] = nil
-			case err != nil:
-				return false, fmt.Errorf("failed to check owner Profile for Release finalizer check: %w", err)
-			default:
-				owners[owner.Name] = p
-			}
-		}
-		if owners[owner.Name] != nil {
-			return true, nil
-		}
-	}
-
-	return false, nil
-}
-
-// registryReferenced reports whether an active Target other than skipTarget, or an active
-// RegistryBinding other than skipBinding, references registry.
-//
-// List results come from the informer cache, so a just-created referrer may not be visible
-// yet. Its own reconcile adds the protection finalizer back, so the window heals itself.
-func registryReferenced(ctx context.Context, c client.Client, registry *solarv1alpha1.Registry, skipTarget *solarv1alpha1.Target, skipBinding *solarv1alpha1.RegistryBinding) (bool, error) {
-	targets := &solarv1alpha1.TargetList{}
-	if err := c.List(ctx, targets, client.MatchingFields{indexTargetByRegistryRef: registry.Namespace + "/" + registry.Name}); err != nil {
-		return false, fmt.Errorf("failed to list Targets for Registry finalizer check: %w", err)
-	}
-	for _, t := range targets.Items {
-		if skipTarget != nil && t.Name == skipTarget.Name && t.Namespace == skipTarget.Namespace {
-			continue
-		}
-		if t.DeletionTimestamp.IsZero() {
-			return true, nil
-		}
-	}
-
-	bindings := &solarv1alpha1.RegistryBindingList{}
-	if err := c.List(ctx, bindings,
-		client.InNamespace(registry.Namespace),
-		client.MatchingFields{indexRegistryBindingByRegistryName: registry.Name},
-	); err != nil {
-		return false, fmt.Errorf("failed to list RegistryBindings for Registry finalizer check: %w", err)
-	}
-	for _, rb := range bindings.Items {
-		if skipBinding != nil && rb.Name == skipBinding.Name {
-			continue
-		}
-		if rb.DeletionTimestamp.IsZero() {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return nil
 }

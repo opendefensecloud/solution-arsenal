@@ -59,10 +59,12 @@ func (o *Release) CopyStatusTo(obj runtime.Object) {
 func (o *Release) PrepareForUpdate(ctx context.Context, old runtime.Object) {
 	or := old.(*Release)
 	incrementGenerationIfNotEqual(o, o.Spec, or.Spec)
+	keepFinalizer(o, or, ReleaseProtectionFinalizer)
 }
 
 func (o *Release) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
+	ensureFinalizer(o, ReleaseProtectionFinalizer)
 	o.Status = ReleaseStatus{}
 }
 

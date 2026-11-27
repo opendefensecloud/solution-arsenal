@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -40,13 +39,9 @@ const (
 	// Field index key for looking up RenderBindings by the RenderArtifact they reference.
 	indexRenderBindingArtifactName = "spec.renderArtifactRef.name"
 
-	// Field index keys for deletion-protection reference lookups.
+	// Field index keys for looking up referrers by what they reference.
 	// Release: composite "<cvNamespace>/<cvName>" resolving cross-namespace refs.
 	indexReleaseByCVRef = "dp.spec.componentVersionRef"
-	// Profile: same-namespace lookup by release name.
-	indexProfileByReleaseName = "dp.spec.releaseRef.name"
-	// Target: composite "<registryNamespace>/<registryName>" resolving cross-namespace refs.
-	indexTargetByRegistryRef = "dp.spec.renderRegistryRef"
 	// RegistryBinding: same-namespace lookup by registry name.
 	indexRegistryBindingByRegistryName = "dp.spec.registryRef.name"
 
@@ -59,11 +54,6 @@ const (
 	releaseBindingFinalizer   = "solar.opendefense.cloud/releasebinding-finalizer"
 	componentVersionFinalizer = "solar.opendefense.cloud/componentversion-finalizer"
 	registryBindingFinalizer  = "solar.opendefense.cloud/registrybinding-finalizer"
-
-	// Protection finalizers: added to the referenced resource to block deletion while referenced.
-	componentVersionRefFinalizer = "solar.opendefense.cloud/componentversion-ref"
-	releaseRefFinalizer          = "solar.opendefense.cloud/release-ref"
-	registryRefFinalizer         = "solar.opendefense.cloud/registry-ref"
 )
 
 // truncateName truncates a name to maxLen characters. If truncation is needed,
@@ -261,8 +251,8 @@ func IndexFields(ctx context.Context, mgr ctrl.Manager) error {
 	return indexDeletionProtectionFields(ctx, mgr)
 }
 
-// indexDeletionProtectionFields registers field indexers used to count active references
-// when deciding whether to remove a protection finalizer from a referenced resource.
+// indexDeletionProtectionFields registers the field indexers that map a referenced object
+// to its referrers.
 func indexDeletionProtectionFields(ctx context.Context, mgr ctrl.Manager) error {
 	indexer := mgr.GetFieldIndexer()
 
@@ -278,34 +268,6 @@ func indexDeletionProtectionFields(ctx context.Context, mgr ctrl.Manager) error 
 		}
 
 		return []string{cvNs + "/" + rel.Spec.ComponentVersionRef.Name}
-	}); err != nil {
-		return err
-	}
-
-	// Profile → Release: same-namespace, index by release name.
-	if err := indexer.IndexField(ctx, &solarv1alpha1.Profile{}, indexProfileByReleaseName, func(obj client.Object) []string {
-		p := obj.(*solarv1alpha1.Profile)
-		if p.Spec.ReleaseRef.Name == "" {
-			return nil
-		}
-
-		return []string{p.Spec.ReleaseRef.Name}
-	}); err != nil {
-		return err
-	}
-
-	// Target → Registry: composite "<registryNamespace>/<registryName>" to handle cross-namespace refs.
-	if err := indexer.IndexField(ctx, &solarv1alpha1.Target{}, indexTargetByRegistryRef, func(obj client.Object) []string {
-		t := obj.(*solarv1alpha1.Target)
-		if t.Spec.RenderRegistryRef.Name == "" {
-			return nil
-		}
-		regNs := t.Namespace
-		if t.Spec.RenderRegistryRef.Namespace != "" {
-			regNs = t.Spec.RenderRegistryRef.Namespace
-		}
-
-		return []string{regNs + "/" + t.Spec.RenderRegistryRef.Name}
 	}); err != nil {
 		return err
 	}
@@ -450,19 +412,4 @@ func indexRenderBindingFields(ctx context.Context, mgr ctrl.Manager) error {
 
 		return []string{rb.Spec.RenderArtifactRef.Name}
 	})
-}
-
-// removeRegistryRefFinalizer removes registryRefFinalizer from registry when no other active
-// Target (excluding skipTarget if non-nil) or RegistryBinding (excluding skipRegistryBinding
-// if non-nil) still references it.
-func removeRegistryRefFinalizer(ctx context.Context, c client.Client, skipTarget *solarv1alpha1.Target, skipRegistryBinding *solarv1alpha1.RegistryBinding, registry *solarv1alpha1.Registry) error {
-	if !slices.Contains(registry.Finalizers, registryRefFinalizer) {
-		return nil
-	}
-	referenced, err := registryReferenced(ctx, c, registry, skipTarget, skipRegistryBinding)
-	if err != nil || referenced {
-		return err
-	}
-
-	return dropFinalizer(ctx, c, registry, registryRefFinalizer)
 }

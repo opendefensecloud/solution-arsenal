@@ -4,6 +4,9 @@
 package controller
 
 import (
+	"slices"
+	"strings"
+
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,9 +19,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// A protection finalizer must follow the reference: switching a referrer to another
-// object releases the one it left, so that object can be deleted (#948).
-var _ = Describe("protection finalizers follow switched references", func() {
+// A protected object carries its finalizer from creation, and its deletion waits for the
+// last referrer. A referrer that switches away no longer holds it (#948).
+var _ = Describe("deletion protection", func() {
 	var (
 		// create creates obj and removes it, finalizers included, when the spec ends.
 		create = func(obj client.Object) {
@@ -29,12 +32,6 @@ var _ = Describe("protection finalizers follow switched references", func() {
 				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, obj, patch))
 				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, obj))
 			})
-		}
-
-		finalizersOf = func(g Gomega, obj client.Object) []string {
-			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
-
-			return obj.GetFinalizers()
 		}
 
 		// update re-reads obj, applies mutate and writes it back, retrying on conflicts.
@@ -88,200 +85,209 @@ var _ = Describe("protection finalizers follow switched references", func() {
 		}
 	)
 
-	Describe("ComponentVersion, referenced by Release", func() {
-		It("moves the protection when a Release switches, and the old ComponentVersion can be deleted", func() {
-			a, b := componentVersion("pf-cv-switch-a"), componentVersion("pf-cv-switch-b")
-			create(a)
-			create(b)
-			rel := release("pf-rel-switch", a.Name)
-			create(rel)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+	// protects creates two protected objects and a referrer of the first, and checks that
+	// a deletion waits for the referrer to switch away or to go.
+	protects := func(newProtected func(name string) client.Object, newReferrer func(name, ref string) client.Object, setRef func(referrer client.Object, ref string)) {
+		GinkgoHelper()
+		prefix := "pf-" + strings.ToLower(CurrentSpecReport().LeafNodeText)
+		a, b := newProtected(prefix+"-a"), newProtected(prefix+"-b")
+		create(a)
+		create(b)
+		ref := newReferrer(prefix+"-ref", a.GetName())
+		create(ref)
 
-			update(rel, func() { rel.Spec.ComponentVersionRef.Name = b.Name })
+		By("holding the object the referrer points at")
+		Expect(k8sClient.Delete(ctx, a)).To(Succeed())
+		Consistently(gone(a), consistentlyDuration).Should(BeFalse())
 
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).NotTo(ContainElement(componentVersionRefFinalizer))
-				g.Expect(finalizersOf(g, b)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		By("letting it go once the referrer switches away")
+		update(ref, func() { setRef(ref, b.GetName()) })
+		Eventually(gone(a), eventuallyTimeout).Should(BeTrue())
 
-			Expect(k8sClient.Delete(ctx, a)).To(Succeed())
-			Eventually(gone(a), eventuallyTimeout).Should(BeTrue())
+		By("holding the object the referrer switched to, until the referrer is gone")
+		Expect(k8sClient.Delete(ctx, b)).To(Succeed())
+		Consistently(gone(b), consistentlyDuration).Should(BeFalse())
+		Expect(k8sClient.Delete(ctx, ref)).To(Succeed())
+		Eventually(gone(b), eventuallyTimeout).Should(BeTrue())
+	}
+
+	asCV := func(name string) client.Object { return componentVersion(name) }
+	asRelease := func(name string) client.Object { return release(name, "my-cv") }
+	asRegistry := func(name string) client.Object { return registry(name) }
+
+	Describe("the finalizer", func() {
+		It("is on every protected object from creation", func() {
+			for obj, finalizer := range map[client.Object]string{
+				componentVersion("pf-new-cv"):  componentVersionRefFinalizer,
+				release("pf-new-rel", "my-cv"): releaseRefFinalizer,
+				registry("pf-new-reg"):         registryRefFinalizer,
+			} {
+				create(obj)
+				// Read back at once: the apiserver added it, no controller had to.
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+				Expect(obj.GetFinalizers()).To(ContainElement(finalizer))
+			}
 		})
 
-		It("completes a pending deletion once the Release switches away", func() {
-			a, b := componentVersion("pf-cv-pending-a"), componentVersion("pf-cv-pending-b")
-			create(a)
-			create(b)
-			rel := release("pf-rel-pending", a.Name)
-			create(rel)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			Expect(k8sClient.Delete(ctx, a)).To(Succeed())
-			Consistently(gone(a), consistentlyDuration).Should(BeFalse())
-
-			update(rel, func() { rel.Spec.ComponentVersionRef.Name = b.Name })
-			Eventually(gone(a), eventuallyTimeout).Should(BeTrue())
+		It("survives an update that leaves it out", func() {
+			reg := registry("pf-keep-reg")
+			create(reg)
+			update(reg, func() { reg.Finalizers = nil })
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(reg), reg)).To(Succeed())
+			Expect(reg.Finalizers).To(ContainElement(registryRefFinalizer))
 		})
 
-		It("keeps the protection while another Release still references it", func() {
-			a, b := componentVersion("pf-cv-shared-a"), componentVersion("pf-cv-shared-b")
-			create(a)
-			create(b)
-			stays, moves := release("pf-rel-shared-stays", a.Name), release("pf-rel-shared-moves", a.Name)
-			create(stays)
-			create(moves)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		It("does not hold an object nothing references", func() {
+			cv := componentVersion("pf-unreferenced-cv")
+			create(cv)
+			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
+			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
+		})
+	})
 
-			update(moves, func() { moves.Spec.ComponentVersionRef.Name = b.Name })
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, b)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			Consistently(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).To(ContainElement(componentVersionRefFinalizer))
-			}, consistentlyDuration).Should(Succeed())
+	Describe("a deletion waits for the last referrer", func() {
+		It("Release", func() {
+			protects(asCV,
+				func(name, ref string) client.Object { return release(name, ref) },
+				func(o client.Object, ref string) { o.(*solarv1alpha1.Release).Spec.ComponentVersionRef.Name = ref })
 		})
 
-		It("leaves neither ComponentVersion protected after a switch and the Release's deletion", func() {
-			a, b := componentVersion("pf-cv-then-delete-a"), componentVersion("pf-cv-then-delete-b")
-			create(a)
-			create(b)
-			rel := release("pf-rel-then-delete", a.Name)
-			create(rel)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		It("Profile", func() {
+			protects(asRelease,
+				func(name, ref string) client.Object {
+					// No Target matches, so the Profile owns no ReleaseBindings.
+					return &solarv1alpha1.Profile{
+						Name:      name,
+						Namespace: ns.Name,
+						Spec: solarv1alpha1.ProfileSpec{
+							TargetSelector: metav1.LabelSelector{MatchLabels: map[string]string{"pf": "no-such-target"}},
+							ReleaseRef:     corev1.LocalObjectReference{Name: ref},
+						},
+					}
+				},
+				func(o client.Object, ref string) { o.(*solarv1alpha1.Profile).Spec.ReleaseRef.Name = ref })
+		})
 
-			update(rel, func() { rel.Spec.ComponentVersionRef.Name = b.Name })
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, b)).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		It("ReleaseBinding", func() {
+			protects(asRelease,
+				func(name, ref string) client.Object {
+					return &solarv1alpha1.ReleaseBinding{
+						Name:      name,
+						Namespace: ns.Name,
+						Spec: solarv1alpha1.ReleaseBindingSpec{
+							TargetRef:  solarv1alpha1.ObjectReference{Name: "my-target"},
+							ReleaseRef: corev1.LocalObjectReference{Name: ref},
+						},
+					}
+				},
+				func(o client.Object, ref string) { o.(*solarv1alpha1.ReleaseBinding).Spec.ReleaseRef.Name = ref })
+		})
+
+		It("Target", func() {
+			protects(asRegistry,
+				func(name, ref string) client.Object {
+					return &solarv1alpha1.Target{
+						Name:      name,
+						Namespace: ns.Name,
+						Spec:      solarv1alpha1.TargetSpec{RenderRegistryRef: solarv1alpha1.ObjectReference{Name: ref}},
+					}
+				},
+				func(o client.Object, ref string) { o.(*solarv1alpha1.Target).Spec.RenderRegistryRef.Name = ref })
+		})
+
+		It("RegistryBinding", func() {
+			protects(asRegistry,
+				func(name, ref string) client.Object {
+					return &solarv1alpha1.RegistryBinding{
+						Name:      name,
+						Namespace: ns.Name,
+						Spec: solarv1alpha1.RegistryBindingSpec{
+							TargetRef:   solarv1alpha1.ObjectReference{Name: "my-target"},
+							RegistryRef: corev1.LocalObjectReference{Name: ref},
+						},
+					}
+				},
+				func(o client.Object, ref string) { o.(*solarv1alpha1.RegistryBinding).Spec.RegistryRef.Name = ref })
+		})
+
+		It("waits for every referrer when there are two", func() {
+			cv := componentVersion("pf-two-cv")
+			create(cv)
+			first, second := release("pf-two-first", cv.Name), release("pf-two-second", cv.Name)
+			create(first)
+			create(second)
+
+			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, first)).To(Succeed())
+			Eventually(gone(first), eventuallyTimeout).Should(BeTrue())
+			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
+
+			Expect(k8sClient.Delete(ctx, second)).To(Succeed())
+			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
+		})
+
+		It("counts a referrer that is itself being deleted until it is gone", func() {
+			cv := componentVersion("pf-terminating-cv")
+			create(cv)
+			rel := release("pf-terminating-rel", cv.Name)
+			rel.Finalizers = []string{"example.com/hold"}
+			create(rel)
+
 			Expect(k8sClient.Delete(ctx, rel)).To(Succeed())
-			Eventually(gone(rel), eventuallyTimeout).Should(BeTrue())
+			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
+			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
 
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, a)).NotTo(ContainElement(componentVersionRefFinalizer))
-				g.Expect(finalizersOf(g, b)).NotTo(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-
-		It("releases a protection no Release accounts for", func() {
-			// The state the bug left behind: protected, but nothing references it.
-			leaked := componentVersion("pf-cv-leaked")
-			leaked.Finalizers = []string{componentVersionRefFinalizer}
-			create(leaked)
-
-			Expect(k8sClient.Delete(ctx, leaked)).To(Succeed())
-			Eventually(gone(leaked), eventuallyTimeout).Should(BeTrue())
+			update(rel, func() {
+				rel.Finalizers = slices.DeleteFunc(rel.Finalizers, func(s string) bool { return s == "example.com/hold" })
+			})
+			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
 		})
 	})
 
-	Describe("Release, referenced by Profile and ReleaseBinding", func() {
-		It("moves the protection when a Profile switches", func() {
-			r1, r2 := release("pf-prof-r1", "my-cv"), release("pf-prof-r2", "my-cv")
-			create(r1)
-			create(r2)
-			// No Target matches, so the Profile owns no ReleaseBindings that would
-			// keep referencing r1.
-			profile := &solarv1alpha1.Profile{
-				Name:      "pf-prof-switch",
-				Namespace: ns.Name,
-				Spec: solarv1alpha1.ProfileSpec{
-					TargetSelector: metav1.LabelSelector{MatchLabels: map[string]string{"pf": "no-such-target"}},
-					ReleaseRef:     corev1.LocalObjectReference{Name: r1.Name},
-				},
-			}
-			create(profile)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+	Describe("a reference from another namespace", func() {
+		var other *corev1.Namespace
 
-			update(profile, func() { profile.Spec.ReleaseRef.Name = r2.Name })
-
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).NotTo(ContainElement(releaseRefFinalizer))
-				g.Expect(finalizersOf(g, r2)).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		BeforeEach(func() {
+			other = &corev1.Namespace{GenerateName: "pf-other-"}
+			Expect(k8sClient.Create(ctx, other)).To(Succeed())
 		})
 
-		It("moves the protection when a ReleaseBinding switches", func() {
-			r1, r2 := release("pf-rb-r1", "my-cv"), release("pf-rb-r2", "my-cv")
-			create(r1)
-			create(r2)
-			rb := &solarv1alpha1.ReleaseBinding{
-				Name:      "pf-rb-switch",
-				Namespace: ns.Name,
-				Spec: solarv1alpha1.ReleaseBindingSpec{
-					TargetRef:  solarv1alpha1.ObjectReference{Name: "my-target"},
-					ReleaseRef: corev1.LocalObjectReference{Name: r1.Name},
-				},
-			}
-			create(rb)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+		foreignRelease := func(name, cvName string) *solarv1alpha1.Release {
+			rel := release(name, cvName)
+			rel.Namespace = other.Name
+			rel.Spec.ComponentVersionRef.Namespace = ns.Name
 
-			update(rb, func() { rb.Spec.ReleaseRef.Name = r2.Name })
+			return rel
+		}
 
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).NotTo(ContainElement(releaseRefFinalizer))
-				g.Expect(finalizersOf(g, r2)).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-	})
+		It("does not hold the object without a ReferenceGrant", func() {
+			cv := componentVersion("pf-ungranted-cv")
+			create(cv)
+			create(foreignRelease("pf-ungranted-rel", cv.Name))
 
-	Describe("Registry, referenced by Target and RegistryBinding", func() {
-		It("moves the protection when a Target switches", func() {
-			r1, r2 := registry("pf-tgt-reg1"), registry("pf-tgt-reg2")
-			create(r1)
-			create(r2)
-			target := &solarv1alpha1.Target{
-				Name:      "pf-tgt-switch",
-				Namespace: ns.Name,
-				Spec:      solarv1alpha1.TargetSpec{RenderRegistryRef: solarv1alpha1.ObjectReference{Name: r1.Name}},
-			}
-			create(target)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).To(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			update(target, func() { target.Spec.RenderRegistryRef.Name = r2.Name })
-
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).NotTo(ContainElement(registryRefFinalizer))
-				g.Expect(finalizersOf(g, r2)).To(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
+			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
 		})
 
-		It("moves the protection when a RegistryBinding switches", func() {
-			r1, r2 := registry("pf-rgb-reg1"), registry("pf-rgb-reg2")
-			create(r1)
-			create(r2)
-			rb := &solarv1alpha1.RegistryBinding{
-				Name:      "pf-rgb-switch",
+		It("holds the object with a ReferenceGrant", func() {
+			cv := componentVersion("pf-granted-cv")
+			create(cv)
+			create(&solarv1alpha1.ReferenceGrant{
+				Name:      "pf-grant",
 				Namespace: ns.Name,
-				Spec: solarv1alpha1.RegistryBindingSpec{
-					TargetRef:   solarv1alpha1.ObjectReference{Name: "my-target"},
-					RegistryRef: corev1.LocalObjectReference{Name: r1.Name},
+				Spec: solarv1alpha1.ReferenceGrantSpec{
+					From: []solarv1alpha1.ReferenceGrantFromSubject{{Group: solarGroup, Kind: "Release", Namespace: other.Name}},
+					To:   []solarv1alpha1.ReferenceGrantToTarget{{Group: solarGroup, Kind: "ComponentVersion"}},
 				},
-			}
-			create(rb)
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).To(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+			})
+			rel := foreignRelease("pf-granted-rel", cv.Name)
+			create(rel)
 
-			update(rb, func() { rb.Spec.RegistryRef.Name = r2.Name })
+			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
+			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
 
-			Eventually(func(g Gomega) {
-				g.Expect(finalizersOf(g, r1)).NotTo(ContainElement(registryRefFinalizer))
-				g.Expect(finalizersOf(g, r2)).To(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, rel)).To(Succeed())
+			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
 		})
 	})
 })

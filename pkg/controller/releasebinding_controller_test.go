@@ -106,37 +106,6 @@ var _ = Describe("ReleaseBindingReconciler", Ordered, func() {
 			}, eventuallyTimeout).Should(BeTrue())
 		})
 
-		It("removes releaseRefFinalizer from Release when last ReleaseBinding is deleted", func() {
-			release := validRelease("dp-rb-release-unprotect")
-			Expect(k8sClient.Create(ctx, release)).To(Succeed())
-			DeferCleanup(func() {
-				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, release, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, release))
-			})
-
-			rb := validReleaseBinding("dp-rb-last", release.Name)
-			Expect(k8sClient.Create(ctx, rb)).To(Succeed())
-
-			// Wait for protection finalizer.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			// Delete the ReleaseBinding — the controller's deletion handler removes releaseRefFinalizer
-			// from Release (no other references), then removes releaseBindingFinalizer.
-			Expect(k8sClient.Delete(ctx, rb)).To(Succeed())
-
-			// releaseRefFinalizer should be removed from Release.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-
 		It("retains releaseRefFinalizer when a second ReleaseBinding still references the Release", func() {
 			release := validRelease("dp-rb-multi-release")
 			Expect(k8sClient.Create(ctx, release)).To(Succeed())
@@ -292,11 +261,10 @@ var _ = Describe("ReleaseBindingReconciler", Ordered, func() {
 			Eventually(func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), &solarv1alpha1.Profile{}))
 			}, eventuallyTimeout).Should(BeTrue())
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, release)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), &solarv1alpha1.Release{}))
+			}, eventuallyTimeout).Should(BeTrue())
 		})
 	})
 
