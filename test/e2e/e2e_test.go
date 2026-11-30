@@ -2511,7 +2511,7 @@ var _ = Describe("solar", Ordered, func() {
 				createPubSecret(publicKeySecret, pub1)
 
 				_, bootstrap := renderedRefs(signTarget1)
-				repository := strings.TrimPrefix(bootstrap[:strings.LastIndex(bootstrap, ":")], fmt.Sprintf("localhost:%d/", localPort))
+				repository := strings.TrimPrefix(bootstrap[:strings.LastIndex(bootstrap, ":")], zotDeployHost+"/")
 
 				// The operator-managed bootstrap OCIRepository verifies the bootstrap chart itself.
 				applyResource(testns, filepath.Join(dir, "test", "fixtures", "e2e", "regcred.yaml"))
@@ -2535,14 +2535,14 @@ var _ = Describe("solar", Ordered, func() {
 			It("lets Flux reject an unsigned chart under the signed tag", func() {
 				By("replacing the release chart's manifest with an unsigned copy under the same tag")
 				release, _ := renderedRefs(signTarget1)
-				repoTag := strings.TrimPrefix(release, fmt.Sprintf("localhost:%d/", localPort))
+				repoTag := strings.TrimPrefix(release, zotDeployHost+"/")
 				repository, tag := repoTag[:strings.LastIndex(repoTag, ":")], repoTag[strings.LastIndex(repoTag, ":")+1:]
 
 				verifiedRevision := innerSource(".status.artifact.revision")
 				Expect(verifiedRevision).NotTo(BeEmpty())
 
 				ctx := GinkgoT().Context()
-				repo, err := newZotClient(localPort).Repository(ctx, repository)
+				repo, err := newZotClient(zotDeployHost).Repository(ctx, repository)
 				Expect(err).NotTo(HaveOccurred())
 				desc, err := repo.Resolve(ctx, tag)
 				Expect(err).NotTo(HaveOccurred())
