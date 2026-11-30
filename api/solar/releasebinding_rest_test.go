@@ -17,6 +17,8 @@ import (
 var _ = Describe("ReleaseBinding REST", func() {
 	Describe("ValidateUpdate (update path)", func() {
 		old := &solar.ReleaseBinding{
+			Name:      "rb",
+			Namespace: "ns-rb",
 			Spec: solar.ReleaseBindingSpec{
 				TargetRef:  solar.ObjectReference{Name: "a", Namespace: "ns-a"},
 				ReleaseRef: corev1.LocalObjectReference{Name: "my-release"},
@@ -43,6 +45,15 @@ var _ = Describe("ReleaseBinding REST", func() {
 			errs := updated.ValidateUpdate(context.Background(), old)
 			Expect(errs).To(HaveLen(1))
 			Expect(errs[0].Field).To(Equal("spec.targetRef"))
+		})
+
+		It("accepts spelling out the binding's own namespace", func() {
+			sameNs := old.DeepCopy()
+			sameNs.Spec.TargetRef.Namespace = ""
+			updated := sameNs.DeepCopy()
+			updated.Spec.TargetRef.Namespace = "ns-rb"
+			Expect(updated.ValidateUpdate(context.Background(), sameNs)).To(BeEmpty())
+			Expect(sameNs.ValidateUpdate(context.Background(), updated)).To(BeEmpty())
 		})
 	})
 })

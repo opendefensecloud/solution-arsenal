@@ -4,6 +4,7 @@
 package solar
 
 import (
+	"cmp"
 	"context"
 
 	"go.opendefense.cloud/kit/apiserver/resource"
@@ -61,7 +62,8 @@ func (o *ReleaseBinding) PrepareForCreate(ctx context.Context) {
 // ValidateUpdate keeps spec.targetRef immutable
 func (o *ReleaseBinding) ValidateUpdate(ctx context.Context, old runtime.Object) field.ErrorList {
 	or := old.(*ReleaseBinding)
-	if o.Spec.TargetRef != or.Spec.TargetRef {
+	if o.Spec.TargetRef.Name != or.Spec.TargetRef.Name ||
+		cmp.Or(o.Spec.TargetRef.Namespace, o.Namespace) != cmp.Or(or.Spec.TargetRef.Namespace, or.Namespace) {
 		return field.ErrorList{field.Forbidden(field.NewPath("spec").Child("targetRef"), "targetRef is immutable")}
 	}
 
