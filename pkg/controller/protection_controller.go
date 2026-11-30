@@ -225,6 +225,8 @@ func (r *ProtectionReconciler) reconcile(ctx context.Context, p protection, key 
 // ReferenceGrant permits it, so nobody can hold an object they may not use.
 func referencedBy(ctx context.Context, c client.Reader, p protection, obj client.Object) (string, error) {
 	key := client.ObjectKeyFromObject(obj)
+	// The grants in obj's namespace, listed once and only if a referrer needs them.
+	var grants *solarv1alpha1.ReferenceGrantList
 	for _, ref := range p.referrers {
 		list := ref.newList()
 		var opts []client.ListOption
@@ -241,9 +243,17 @@ func referencedBy(ctx context.Context, c client.Reader, p protection, obj client
 				return nil
 			}
 			if item.GetNamespace() != key.Namespace {
-				granted, err := referenceGranted(ctx, c, key.Namespace, item.GetNamespace(), ref.granted)
-				if err != nil || !granted {
-					return err
+				if grants == nil {
+					l := &solarv1alpha1.ReferenceGrantList{}
+					if err := c.List(ctx, l, client.InNamespace(key.Namespace)); err != nil {
+						return fmt.Errorf("failed to list ReferenceGrants in %s: %w", key.Namespace, err)
+					}
+					grants = l
+				}
+				if !slices.ContainsFunc(grants.Items, func(g solarv1alpha1.ReferenceGrant) bool {
+					return ref.granted(&g, item.GetNamespace())
+				}) {
+					return nil
 				}
 			}
 			found = fmt.Sprintf("%s %s/%s", ref.kind, item.GetNamespace(), item.GetName())
@@ -256,22 +266,6 @@ func referencedBy(ctx context.Context, c client.Reader, p protection, obj client
 	}
 
 	return "", nil
-}
-
-// referenceGranted reports whether a ReferenceGrant in toNamespace permits, by permits, a
-// reference from fromNamespace.
-func referenceGranted(ctx context.Context, c client.Reader, toNamespace, fromNamespace string, permits func(*solarv1alpha1.ReferenceGrant, string) bool) (bool, error) {
-	grants := &solarv1alpha1.ReferenceGrantList{}
-	if err := c.List(ctx, grants, client.InNamespace(toNamespace)); err != nil {
-		return false, fmt.Errorf("failed to list ReferenceGrants in %s: %w", toNamespace, err)
-	}
-	for i := range grants.Items {
-		if permits(&grants.Items[i], fromNamespace) {
-			return true, nil
-		}
-	}
-
-	return false, nil
 }
 
 // enqueueReferenced enqueues what a referrer references when the referrer goes away or
