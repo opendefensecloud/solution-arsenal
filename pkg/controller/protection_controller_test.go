@@ -28,9 +28,13 @@ var _ = Describe("deletion protection", func() {
 			GinkgoHelper()
 			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 			DeferCleanup(func() {
+				// Delete first: on a live object the apiserver puts the finalizer back.
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
 				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, obj, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, obj))
+				Expect(client.IgnoreNotFound(k8sClient.Patch(ctx, obj, patch))).To(Succeed())
+				Eventually(func() bool {
+					return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj))
+				}, eventuallyTimeout).Should(BeTrue())
 			})
 		}
 
@@ -47,6 +51,14 @@ var _ = Describe("deletion protection", func() {
 		gone = func(obj client.Object) func() bool {
 			return func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj))
+			}
+		}
+
+		// held reads obj and checks that its deletion is requested and still waiting.
+		held = func(obj client.Object) func(g Gomega) {
+			return func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+				g.Expect(obj.GetDeletionTimestamp().IsZero()).To(BeFalse())
 			}
 		}
 
@@ -98,7 +110,7 @@ var _ = Describe("deletion protection", func() {
 
 		By("holding the object the referrer points at")
 		Expect(k8sClient.Delete(ctx, a)).To(Succeed())
-		Consistently(gone(a), consistentlyDuration).Should(BeFalse())
+		Consistently(held(a), consistentlyDuration).Should(Succeed())
 
 		By("letting it go once the referrer switches away")
 		update(ref, func() { setRef(ref, b.GetName()) })
@@ -106,7 +118,7 @@ var _ = Describe("deletion protection", func() {
 
 		By("holding the object the referrer switched to, until the referrer is gone")
 		Expect(k8sClient.Delete(ctx, b)).To(Succeed())
-		Consistently(gone(b), consistentlyDuration).Should(BeFalse())
+		Consistently(held(b), consistentlyDuration).Should(Succeed())
 		Expect(k8sClient.Delete(ctx, ref)).To(Succeed())
 		Eventually(gone(b), eventuallyTimeout).Should(BeTrue())
 	}
@@ -123,8 +135,7 @@ var _ = Describe("deletion protection", func() {
 				registry("pf-new-reg"):         registryRefFinalizer,
 			} {
 				create(obj)
-				// Read back at once: the apiserver added it, no controller had to.
-				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+				// The create response already has it: the apiserver added it, no controller had to.
 				Expect(obj.GetFinalizers()).To(ContainElement(finalizer))
 			}
 		})
@@ -220,7 +231,7 @@ var _ = Describe("deletion protection", func() {
 			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, first)).To(Succeed())
 			Eventually(gone(first), eventuallyTimeout).Should(BeTrue())
-			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
+			Consistently(held(cv), consistentlyDuration).Should(Succeed())
 
 			Expect(k8sClient.Delete(ctx, second)).To(Succeed())
 			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
@@ -235,7 +246,7 @@ var _ = Describe("deletion protection", func() {
 
 			Expect(k8sClient.Delete(ctx, rel)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
-			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
+			Consistently(held(cv), consistentlyDuration).Should(Succeed())
 
 			update(rel, func() {
 				rel.Finalizers = slices.DeleteFunc(rel.Finalizers, func(s string) bool { return s == "example.com/hold" })
@@ -284,7 +295,7 @@ var _ = Describe("deletion protection", func() {
 			create(rel)
 
 			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
-			Consistently(gone(cv), consistentlyDuration).Should(BeFalse())
+			Consistently(held(cv), consistentlyDuration).Should(Succeed())
 
 			Expect(k8sClient.Delete(ctx, rel)).To(Succeed())
 			Eventually(gone(cv), eventuallyTimeout).Should(BeTrue())
