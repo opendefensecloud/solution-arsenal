@@ -319,6 +319,21 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 			r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Deleted", "Delete",
 				"Deleted ReleaseBinding for target %s", key)
+
+			continue
+		}
+
+		// Patch in place rather than recreate, so the Target never renders without the binding.
+		if rb.Spec.ReleaseRef != profile.Spec.ReleaseRef && rb.DeletionTimestamp.IsZero() {
+			log.V(1).Info("Updating ReleaseBinding to Profile's releaseRef", "key", key, "release", profile.Spec.ReleaseRef.Name)
+			original := rb.DeepCopy()
+			rb.Spec.ReleaseRef = profile.Spec.ReleaseRef
+			if err := r.Patch(ctx, rb, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to update ReleaseBinding releaseRef: %w", err)
+			}
+
+			r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Updated", "Update",
+				"Updated ReleaseBinding for target %s to Release %s", key, profile.Spec.ReleaseRef.Name)
 		}
 	}
 
@@ -357,6 +372,22 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		log.V(1).Info("Created ReleaseBinding for target", "key", key)
 		r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Created", "Create",
 			"Created ReleaseBinding for target %s", key)
+	}
+
+	// Unprotect Releases this Profile no longer references (e.g. after a releaseRef change).
+	// Scans every Release in the namespace from the cache; index by finalizer if that gets slow.
+	releases := &solarv1alpha1.ReleaseList{}
+	if err := r.List(ctx, releases, client.InNamespace(profile.Namespace)); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to list Releases: %w", err)
+	}
+	for i := range releases.Items {
+		rel := &releases.Items[i]
+		if rel.Name == profile.Spec.ReleaseRef.Name {
+			continue
+		}
+		if err := r.unprotectIfUnreferenced(ctx, profile, rel); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Update status
@@ -556,8 +587,50 @@ func (r *ProfileReconciler) removeReleaseRefFinalizerIfUnreferenced(ctx context.
 		return nil
 	}
 
+	return dropReleaseRefFinalizer(ctx, r.Client, release)
+}
+
+// unprotectIfUnreferenced removes releaseRefFinalizer from a Release that profile no longer
+// references, once no other Profile and no ReleaseBinding references it, whatever their state.
+// Unlike removeReleaseRefFinalizerIfUnreferenced it skips nothing else: owned bindings still
+// pointing at release (cache lag after the patch, or terminating) keep it protected, and their
+// update or removal re-triggers this reconcile through Owns().
+func (r *ProfileReconciler) unprotectIfUnreferenced(ctx context.Context, profile *solarv1alpha1.Profile, release *solarv1alpha1.Release) error {
+	if !slices.Contains(release.Finalizers, releaseRefFinalizer) {
+		return nil
+	}
+
+	profileList := &solarv1alpha1.ProfileList{}
+	if err := r.List(ctx, profileList,
+		client.InNamespace(release.Namespace),
+		client.MatchingFields{indexProfileByReleaseName: release.Name},
+	); err != nil {
+		return fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
+	}
+	for _, p := range profileList.Items {
+		if p.Name != profile.Name {
+			return nil
+		}
+	}
+
+	bindingList := &solarv1alpha1.ReleaseBindingList{}
+	if err := r.List(ctx, bindingList,
+		client.InNamespace(release.Namespace),
+		client.MatchingFields{indexReleaseBindingReleaseName: release.Name},
+	); err != nil {
+		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
+	}
+	if len(bindingList.Items) > 0 {
+		return nil
+	}
+
+	return dropReleaseRefFinalizer(ctx, r.Client, release)
+}
+
+// dropReleaseRefFinalizer removes releaseRefFinalizer from the latest version of release.
+func dropReleaseRefFinalizer(ctx context.Context, c client.Client, release *solarv1alpha1.Release) error {
 	freshRelease := &solarv1alpha1.Release{}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(release), freshRelease); err != nil {
+	if err := c.Get(ctx, client.ObjectKeyFromObject(release), freshRelease); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -566,7 +639,7 @@ func (r *ProfileReconciler) removeReleaseRefFinalizerIfUnreferenced(ctx context.
 	}
 	original := freshRelease.DeepCopy()
 	freshRelease.Finalizers = slices.DeleteFunc(freshRelease.Finalizers, func(s string) bool { return s == releaseRefFinalizer })
-	if err := r.Patch(ctx, freshRelease, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := c.Patch(ctx, freshRelease, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("failed to remove protection finalizer from Release: %w", err)
 	}
 

@@ -4,6 +4,8 @@
 
 The Profile controller manages the lifecycle of `Profile` custom resources in SolAr. It evaluates each Profile's `targetSelector` label selector against Targets in the same namespace and, when a `ReferenceGrant` permits it, against Targets in other namespaces as well. It creates or deletes `ReleaseBinding` resources accordingly.
 
+Each owned binding follows the Profile's `releaseRef`. When `releaseRef` changes, the controller updates the existing bindings in place rather than recreating them, so a Target is never rendered without its binding during the switch.
+
 A Profile is the mechanism for automated, fleet-wide rollouts: rather than manually binding each Target to a Release, an operator defines a Profile that continuously keeps the binding set in sync with the set of matching Targets.
 
 `ReleaseBinding` resources are always created in the **Profile's namespace**. When the matched Target lives in a different namespace, the binding carries `spec.targetNamespace` pointing to the Target's namespace. The Target controller discovers these cross-namespace bindings using the same `ReferenceGrant`. See [ReferenceGrants](../user-guide/reference-grants.md) for details.
@@ -52,6 +54,8 @@ On deletion, the controller follows this sequence to ensure the Release is never
 3. Once all owned bindings are gone, checks whether any other active Profile or ReleaseBinding still references the same Release.
 4. If none remain, removes `solar.opendefense.cloud/release-ref` from the Release.
 5. Removes `solar.opendefense.cloud/profile-finalizer` from the Profile, allowing it to be garbage-collected.
+
+Outside deletion, every reconcile also removes `solar.opendefense.cloud/release-ref` from other Releases in the namespace that no other Profile and no ReleaseBinding references anymore, for example the previous Release after a `releaseRef` change. Profiles and ReleaseBindings that are being deleted still count as references here, so the Release stays protected until they are fully gone.
 
 Note: `solar.opendefense.cloud/release-ref` is a shared finalizer — both the Profile controller and the ReleaseBinding controller place it on a Release. The reference count check always considers both Profiles and ReleaseBindings before removing it.
 
