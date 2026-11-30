@@ -63,7 +63,8 @@ by `hack/dev-cluster.sh`. Addresses are fixed in `test/fixtures/zot-services.yam
 | zot-deploy | `172.30.255.201:443` |
 | zot-discovery-2 (chaining) | `172.30.255.202:443` |
 
-Setup creates the `solar-kind` network (`172.30.0.0/16`), restricting automatic
+Setup creates the `solar-kind` network (override with `KIND_NETWORK`) on
+`172.30.0.0/16`, restricting automatic
 addresses to `172.30.0.0/24` to reserve the registry IPs. It uses
 `KIND_EXPERIMENTAL_DOCKER_NETWORK`, which triggers Kind's unsupported-feature
 warning. Only one registry stack can use these IPs at a time across dev, UI
@@ -71,7 +72,8 @@ and E2E clusters.
 
 Upload OCM content to the address reachable by its consumers. Host clients
 must trust `test/fixtures/ca.crt` and reach the Docker network directly;
-Docker Desktop and rootless setups may need extra routing.
+Docker Desktop and rootless setups may need extra routing. On macOS,
+`hack/ocm-in-docker.sh` handles the common OCM transfer use case.
 
 For the commands below:
 

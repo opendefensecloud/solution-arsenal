@@ -20,7 +20,7 @@ COSIGN ?= $(LOCALGOBIN)/cosign
 # open-component-model monorepo, so it is provisioned by the ocm-cli target below
 # and OCM is pointed at it instead.
 OCM := $(LOCALGOBIN)/ocm2
-OCM_VERSION ?= v0.21.0
+export OCM_VERSION ?= 0.23.0
 
 HACK_DIR ?= $(shell cd hack 2>/dev/null && pwd)
 SOLAR_CHART_DIR ?= $(BUILD_PATH)/charts/solar
@@ -58,7 +58,7 @@ REPO_REQUIRE_LAST_PUSH_APPROVAL := true
 # release. Override KIND_NODE_IMAGE directly if you need to decouple them.
 # The patsubst tolerates both "1.36.0" and "v1.36.0" inputs.
 export KIND_NODE_IMAGE ?= kindest/node:v$(patsubst v%,%,$(ENVTEST_K8S_VERSION))
-export KIND_EXPERIMENTAL_DOCKER_NETWORK := solar-kind
+export KIND_NETWORK ?= solar-kind
 export KIND DOCKER KIND_RECREATE MAKE
 
 export CERTMANAGER_VERSION := v1.21.3
@@ -491,11 +491,12 @@ docs-helm-ref: $(HELM_DOCS) ## Generate Helm Chart reference documentation.
 	cd $(SOLAR_CHART_DIR) && $(HELM_DOCS) --template-files=README.md.gotmpl
 
 # TODO: move this upstream (see also line OCM/OCM_VERSION at the top)
+.PHONY: $(OCM)
 $(OCM): $(LOCALGOBIN)
-	@test -s $@ && grep -q '$(OCM_VERSION)' $(LOCALGOBIN)/.ocm2-version 2>/dev/null || { \
+	@test -s $@ && grep -Fxq '$(OCM_VERSION)' $(LOCALGOBIN)/.ocm2-version 2>/dev/null || { \
 		echo "Installing OCM CLI $(OCM_VERSION)"; \
 		curl --fail -sSL -o $@ \
-			'https://github.com/open-component-model/open-component-model/releases/download/$(OCM_VERSION)/ocm-$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)'; \
+			'https://github.com/open-component-model/open-component-model/releases/download/v$(OCM_VERSION)/ocm-$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)'; \
 		chmod +x $@; \
 		printf '%s' '$(OCM_VERSION)' > $(LOCALGOBIN)/.ocm2-version; \
 	}

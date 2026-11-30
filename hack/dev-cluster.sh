@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
 KIND_CLUSTER="${KIND_CLUSTER:-solar-dev}"
+KIND_NETWORK="${KIND_NETWORK:-solar-kind}"
 SKIP_SOLAR="${SKIP_SOLAR:-false}"
 SKIP_DISCOVERY="${SKIP_DISCOVERY:-false}"
 TAG="${TAG:-latest}"
@@ -27,19 +28,19 @@ ZOT_VERSION="${ZOT_VERSION:?must be set (see Makefile)}"
 CLOUD_PROVIDER_KIND_VERSION="${CLOUD_PROVIDER_KIND_VERSION:?must be set (see Makefile)}"
 KIND_NODE_IMAGE="${KIND_NODE_IMAGE:?must be set (see Makefile)}"
 
-export KIND_EXPERIMENTAL_DOCKER_NETWORK=solar-kind
+export KIND_EXPERIMENTAL_DOCKER_NETWORK="$KIND_NETWORK"
 
 setup_docker_network() {
     local config
-    if config="$("$DOCKER" network inspect solar-kind --format \
+    if config="$("$DOCKER" network inspect "$KIND_NETWORK" --format \
         '{{.Driver}}|{{.Internal}}|{{range .IPAM.Config}}{{.Subnet}}|{{.IPRange}}|{{.Gateway}}{{end}}' 2>/dev/null)"; then
         if [[ "$config" != 'bridge|false|172.30.0.0/16|172.30.0.0/24|172.30.0.1' ]]; then
-            echo "Docker network solar-kind has incompatible configuration: $config" >&2
+            echo "Docker network $KIND_NETWORK has incompatible configuration: $config" >&2
             return 1
         fi
     else
         "$DOCKER" network create --driver bridge \
-            --subnet 172.30.0.0/16 --ip-range 172.30.0.0/24 --gateway 172.30.0.1 solar-kind
+            --subnet 172.30.0.0/16 --ip-range 172.30.0.0/24 --gateway 172.30.0.1 "$KIND_NETWORK"
     fi
 }
 
@@ -61,14 +62,15 @@ setup_kind_cluster() {
 
 setup_load_balancer() {
     if "$DOCKER" container inspect solar-kind-cloud-provider >/dev/null 2>&1; then
-        "$DOCKER" start solar-kind-cloud-provider >/dev/null
-    else
-        "$DOCKER" run -d --name solar-kind-cloud-provider --restart unless-stopped \
-            --network solar-kind -e KIND_EXPERIMENTAL_DOCKER_NETWORK=solar-kind \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:${CLOUD_PROVIDER_KIND_VERSION}" \
-            --gateway-channel=disabled
+        # Let the provider clean up its LoadBalancer containers before removal.
+        "$DOCKER" stop --timeout 30 solar-kind-cloud-provider >/dev/null
+        "$DOCKER" rm solar-kind-cloud-provider >/dev/null
     fi
+    "$DOCKER" run -d --name solar-kind-cloud-provider --restart unless-stopped \
+        --network "$KIND_NETWORK" -e KIND_EXPERIMENTAL_DOCKER_NETWORK="$KIND_NETWORK" \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:${CLOUD_PROVIDER_KIND_VERSION}" \
+        --gateway-channel=disabled
     $KUBECTL label nodes --all node.kubernetes.io/exclude-from-external-load-balancers- --overwrite
 }
 

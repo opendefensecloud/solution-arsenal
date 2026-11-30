@@ -9,6 +9,9 @@
 #   e.g. transfer-discovery.sh https://<load-balancer-ip>:443/test
 set -euo pipefail
 
+if [[ -z "${OCM:-}" && "$(uname -s)" == Darwin ]]; then
+    OCM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ocm-in-docker.sh"
+fi
 OCM="${OCM:-ocm}"
 # Credentials for the target registry. OCM v2 has no rootcerts config type, so
 # trust for the cluster's self-signed certificate is supplied through
