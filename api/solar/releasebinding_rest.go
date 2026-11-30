@@ -4,6 +4,7 @@
 package solar
 
 import (
+	"cmp"
 	"context"
 
 	"go.opendefense.cloud/kit/apiserver/resource"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/duration"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
 var _ resource.Object = &ReleaseBinding{}
@@ -20,6 +22,7 @@ var _ resource.ObjectWithStatusSubResource = &ReleaseBinding{}
 var _ rest.PrepareForUpdater = &ReleaseBinding{}
 var _ rest.PrepareForCreater = &ReleaseBinding{}
 var _ rest.TableConverter = &ReleaseBinding{}
+var _ rest.ValidateUpdater = &ReleaseBinding{}
 
 func (o *ReleaseBinding) GetObjectMeta() *metav1.ObjectMeta {
 	return &o.ObjectMeta
@@ -54,6 +57,17 @@ func (o *ReleaseBinding) PrepareForUpdate(ctx context.Context, old runtime.Objec
 
 func (o *ReleaseBinding) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
+}
+
+// ValidateUpdate keeps spec.targetRef immutable
+func (o *ReleaseBinding) ValidateUpdate(ctx context.Context, old runtime.Object) field.ErrorList {
+	or := old.(*ReleaseBinding)
+	if o.Spec.TargetRef.Name != or.Spec.TargetRef.Name ||
+		cmp.Or(o.Spec.TargetRef.Namespace, o.Namespace) != cmp.Or(or.Spec.TargetRef.Namespace, or.Namespace) {
+		return field.ErrorList{field.Forbidden(field.NewPath("spec").Child("targetRef"), "targetRef is immutable")}
+	}
+
+	return nil
 }
 
 func (o *ReleaseBinding) ConvertToTable(ctx context.Context, tableOptions runtime.Object) (*metav1.Table, error) {
