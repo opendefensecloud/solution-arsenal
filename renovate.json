@@ -12,11 +12,24 @@
         "Makefile"
       ],
       "matchStrings": [
-        "OCM_VERSION \\?= (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+        "SQUID_VERSION := (?<currentValue>[^\\s]+)"
       ],
       "datasourceTemplate": "docker",
-      "depNameTemplate": "ghcr.io/opendefensecloud/ocm2-tools",
-      "versioningTemplate": "semver"
+      "depNameTemplate": "ubuntu/squid",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "Makefile"
+      ],
+      "matchStrings": [
+        "OCM_VERSION \\?= (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "open-component-model/open-component-model",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     },
     {
       "customType": "regex",

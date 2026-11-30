@@ -44,6 +44,25 @@ setup_docker_network() {
     fi
 }
 
+setup_registry_proxy() {
+    if [[ "${KIND_PROXY_ENABLED:-false}" != true ]]; then
+        return
+    fi
+    : "${SQUID_VERSION:?must be set (see Makefile)}"
+    : "${KIND_PROXY_PORT:?must be set (see Makefile)}"
+    : "${KIND_PROXY_URL:?must be set (see Makefile)}"
+    local name="${KIND_NETWORK}-proxy"
+    if "$DOCKER" container inspect "$name" >/dev/null 2>&1; then
+        "$DOCKER" rm -f "$name" >/dev/null
+    fi
+    "$DOCKER" run -d --name "$name" --restart unless-stopped \
+        --network "$KIND_NETWORK" -p "127.0.0.1:${KIND_PROXY_PORT}:3128" \
+        -v "${SCRIPT_DIR}/squid.conf:/etc/squid/squid.conf:ro" \
+        "ubuntu/squid:${SQUID_VERSION}"
+    retry 10 1 "Kind registry proxy not ready" \
+        curl --silent --show-error --max-time 2 --noproxy '*' --output /dev/null "$KIND_PROXY_URL"
+}
+
 setup_kind_cluster() {
     if [[ -n "${KIND_CONFIG:-}" ]]; then
         "$MAKE" -C "$REPO_ROOT" setup-local-cluster KIND_CLUSTER="$KIND_CLUSTER" KIND_CONFIG="$KIND_CONFIG"
@@ -330,6 +349,7 @@ setup_discovery() {
 # main orchestrates cluster setup by invoking cert-manager, trust-manager, Zot components, Flux, and (unless SKIP_SOLAR is "true") Solar, then prints DONE.
 main() {
     setup_docker_network
+    setup_registry_proxy
     setup_kind_cluster
     setup_load_balancer
     setup_cert_manager

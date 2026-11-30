@@ -70,10 +70,14 @@ addresses to `172.30.0.0/24` to reserve the registry IPs. It uses
 warning. Only one registry stack can use these IPs at a time across dev, UI
 and E2E clusters.
 
-Upload OCM content to the address reachable by its consumers. Host clients
-must trust `test/fixtures/ca.crt` and reach the Docker network directly;
-Docker Desktop and rootless setups may need extra routing. On macOS,
-`hack/ocm-in-docker.sh` handles the common OCM transfer use case.
+Upload OCM content to the address reachable by its consumers. On macOS, setup
+starts a Squid proxy at `KIND_PROXY_URL` (default: `http://127.0.0.1:18080`).
+OCM transfers and E2E registry clients use it to reach the registry IPs.
+Linux uses direct access; pass `KIND_PROXY_ENABLED=true` to Make to test the
+proxy there, or `false` to disable it on macOS. Host clients still trust
+`test/fixtures/ca.crt`.
+For other CLI clients on macOS, set `HTTPS_PROXY` to this URL and
+`NO_PROXY=localhost,127.0.0.1,::1`. Stop the proxy with `make kind-proxy-stop`.
 
 For the commands below:
 

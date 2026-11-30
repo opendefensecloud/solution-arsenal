@@ -9,10 +9,12 @@
 #   e.g. transfer-discovery.sh https://<load-balancer-ip>:443/test
 set -euo pipefail
 
-if [[ -z "${OCM:-}" && "$(uname -s)" == Darwin ]]; then
-    OCM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ocm-in-docker.sh"
-fi
 OCM="${OCM:-ocm}"
+if [[ "${KIND_PROXY_ENABLED:-false}" == true ]]; then
+    : "${KIND_PROXY_URL:?must be set (see Makefile)}"
+    export HTTP_PROXY="$KIND_PROXY_URL" HTTPS_PROXY="$KIND_PROXY_URL"
+    export NO_PROXY=localhost,127.0.0.1,::1
+fi
 # Credentials for the target registry. OCM v2 has no rootcerts config type, so
 # trust for the cluster's self-signed certificate is supplied through
 # SSL_CERT_FILE instead.

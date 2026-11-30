@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,7 @@ var (
 	ocmBinary      = test.EnvName("ocm")
 	cosignBinary   = test.EnvName("cosign")
 	kubeConfigPath = ""
+	registryProxy  *url.URL
 )
 
 // TestE2E runs the end-to-end (e2e) test suite for the project. These tests execute in an isolated,
@@ -68,6 +70,16 @@ var _ = BeforeSuite(func() {
 	cmd := exec.Command(makeBinary, "e2e-cluster", "SKIP_SOLAR=true", "SKIP_DISCOVERY=true")
 	_, err := run(cmd)
 	Expect(err).NotTo(HaveOccurred())
+
+	if os.Getenv("KIND_PROXY_ENABLED") == "true" {
+		proxyURL := os.Getenv("KIND_PROXY_URL")
+		Expect(proxyURL).NotTo(BeEmpty(), "KIND_PROXY_URL must be set (see Makefile)")
+		registryProxy, err = url.Parse(proxyURL)
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("HTTP_PROXY", proxyURL)
+		GinkgoT().Setenv("HTTPS_PROXY", proxyURL)
+		GinkgoT().Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+	}
 
 	// Let's retrieve the kubeconfig of the kind cluster
 	By("fetching the kubeconfig from kind")
@@ -249,6 +261,7 @@ func newZotClient(host string) *remote.Registry {
 		}),
 		Client: &http.Client{
 			Transport: &http.Transport{
+				Proxy: http.ProxyURL(registryProxy),
 				TLSClientConfig: &tls.Config{
 					RootCAs: caCertPool,
 				},

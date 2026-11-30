@@ -22,6 +22,8 @@ COSIGN ?= $(LOCALGOBIN)/cosign
 OCM := $(LOCALGOBIN)/ocm2
 export OCM_VERSION ?= 0.23.0
 
+DOCKER ?= docker
+
 HACK_DIR ?= $(shell cd hack 2>/dev/null && pwd)
 SOLAR_CHART_DIR ?= $(BUILD_PATH)/charts/solar
 
@@ -59,12 +61,16 @@ REPO_REQUIRE_LAST_PUSH_APPROVAL := true
 # The patsubst tolerates both "1.36.0" and "v1.36.0" inputs.
 export KIND_NODE_IMAGE ?= kindest/node:v$(patsubst v%,%,$(ENVTEST_K8S_VERSION))
 export KIND_NETWORK ?= solar-kind
+export KIND_PROXY_ENABLED ?= $(if $(filter darwin,$(OS)),true,false)
+export KIND_PROXY_PORT ?= 18080
+export KIND_PROXY_URL ?= http://127.0.0.1:$(KIND_PROXY_PORT)
 export KIND DOCKER KIND_RECREATE MAKE
 
 export CERTMANAGER_VERSION := v1.21.3
 export TRUSTMANAGER_VERSION := v0.26.0
 export ZOT_VERSION := 0.1.116
 export CLOUD_PROVIDER_KIND_VERSION := v0.12.0
+export SQUID_VERSION := 7.2-26.04_beta
 
 export GOPRIVATE=*.go.opendefense.cloud/solar
 export GNOSUMDB=*.go.opendefense.cloud/solar
@@ -172,6 +178,10 @@ kind-load-local-images:
 e2e-cluster: ocm-pull-demo ## Create a e2e test cluster (Contains everything as a dev-cluster except the solar-api itself). Pin K8s via KIND_NODE_IMAGE (defaults from ENVTEST_K8S_VERSION). Pass KIND_RECREATE=1 to delete + recreate on image mismatch.
 	REGISTRY=$(REGISTRY) TAG=$(TAG) KIND_CLUSTER=$(KIND_CLUSTER_E2E) E2E_IMAGE_SOURCE=$(E2E_IMAGE_SOURCE) SKIP_SOLAR=$(SKIP_SOLAR) SKIP_DISCOVERY=$(SKIP_DISCOVERY) $(HACK_DIR)/dev-cluster.sh
 
+.PHONY: kind-proxy-stop
+kind-proxy-stop: ## Stop the shared Kind registry proxy
+	"$${DOCKER:-docker}" rm -f "$(KIND_NETWORK)-proxy"
+
 .PHONY: cleanup-e2e-cluster
 cleanup-e2e-cluster: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER_E2E)
@@ -251,8 +261,8 @@ cleanup-all-clusters: ## Tear down all SolAr Kind clusters
 		esac; \
 	done
 	@$(MAKE) ui-clean-state
-
-DOCKER ?= docker
+	@$(DOCKER) stop --timeout 30 solar-kind-cloud-provider >/dev/null 2>&1 || true
+	@$(DOCKER) rm -f solar-kind-cloud-provider solar-kind-proxy
 
 .PHONY: docker-build
 docker-build: docker-build-apiserver docker-build-manager docker-build-discovery docker-build-renderer docker-build-ui docker-build-agent
