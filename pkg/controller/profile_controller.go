@@ -105,8 +105,9 @@ func grantsComponentVersionResource(grant *solarv1alpha1.ReferenceGrant) bool {
 // grants the Profile's namespace access to "targets".
 type ProfileReconciler struct {
 	client.Client
-	Scheme   *runtime.Scheme
-	Recorder events.EventRecorder
+	Scheme    *runtime.Scheme
+	Recorder  events.EventRecorder
+	APIReader client.Reader
 	// WatchNamespace restricts reconciliation to this namespace.
 	WatchNamespace string
 }
@@ -182,6 +183,12 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			} else if err := r.removeReleaseRefFinalizerIfUnreferenced(ctx, profile, release); err != nil {
 				return ctrl.Result{}, err
 			}
+		}
+
+		// A releaseRef change shortly before deletion can leave the previous Release protected
+		// (its binding was still terminating); no reconcile of this Profile follows to clean it up.
+		if err := r.unprotectPreviousReleases(ctx, profile); err != nil {
+			return ctrl.Result{}, err
 		}
 
 		if slices.Contains(profile.Finalizers, profileFinalizer) {
@@ -374,20 +381,8 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			"Created ReleaseBinding for target %s", key)
 	}
 
-	// Unprotect Releases this Profile no longer references (e.g. after a releaseRef change).
-	// Scans every Release in the namespace from the cache; index by finalizer if that gets slow.
-	releases := &solarv1alpha1.ReleaseList{}
-	if err := r.List(ctx, releases, client.InNamespace(profile.Namespace)); err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to list Releases: %w", err)
-	}
-	for i := range releases.Items {
-		rel := &releases.Items[i]
-		if rel.Name == profile.Spec.ReleaseRef.Name {
-			continue
-		}
-		if err := r.unprotectIfUnreferenced(ctx, profile, rel); err != nil {
-			return ctrl.Result{}, err
-		}
+	if err := r.unprotectPreviousReleases(ctx, profile); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Update status
@@ -590,6 +585,27 @@ func (r *ProfileReconciler) removeReleaseRefFinalizerIfUnreferenced(ctx context.
 	return dropReleaseRefFinalizer(ctx, r.Client, release)
 }
 
+// unprotectPreviousReleases unprotects the Releases in profile's namespace, other than its
+// current releaseRef, that nothing references anymore (e.g. after a releaseRef change).
+// Scans every Release in the namespace from the cache; index by finalizer if that gets slow.
+func (r *ProfileReconciler) unprotectPreviousReleases(ctx context.Context, profile *solarv1alpha1.Profile) error {
+	releases := &solarv1alpha1.ReleaseList{}
+	if err := r.List(ctx, releases, client.InNamespace(profile.Namespace)); err != nil {
+		return fmt.Errorf("failed to list Releases: %w", err)
+	}
+	for i := range releases.Items {
+		rel := &releases.Items[i]
+		if rel.Name == profile.Spec.ReleaseRef.Name {
+			continue
+		}
+		if err := r.unprotectIfUnreferenced(ctx, profile, rel); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // unprotectIfUnreferenced removes releaseRefFinalizer from a Release that profile no longer
 // references, once no other Profile and no ReleaseBinding references it, whatever their state.
 // Unlike removeReleaseRefFinalizerIfUnreferenced it skips nothing else: owned bindings still
@@ -621,6 +637,26 @@ func (r *ProfileReconciler) unprotectIfUnreferenced(ctx context.Context, profile
 		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
 	}
 	if len(bindingList.Items) > 0 {
+		return nil
+	}
+
+	// Confirm in uncached lists that no Profile or ReleaseBinding references this Release before dropping the finalizer.
+	confirmedProfiles := &solarv1alpha1.ProfileList{}
+	if err := r.APIReader.List(ctx, confirmedProfiles, client.InNamespace(release.Namespace)); err != nil {
+		return fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
+	}
+	if slices.ContainsFunc(confirmedProfiles.Items, func(p solarv1alpha1.Profile) bool {
+		return p.Spec.ReleaseRef.Name == release.Name
+	}) {
+		return nil
+	}
+	confirmedBindings := &solarv1alpha1.ReleaseBindingList{}
+	if err := r.APIReader.List(ctx, confirmedBindings, client.InNamespace(release.Namespace)); err != nil {
+		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
+	}
+	if slices.ContainsFunc(confirmedBindings.Items, func(b solarv1alpha1.ReleaseBinding) bool {
+		return b.Spec.ReleaseRef.Name == release.Name
+	}) {
 		return nil
 	}
 
