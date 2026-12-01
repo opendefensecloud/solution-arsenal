@@ -23,9 +23,10 @@ OCM_DEMO_VERSION="${OCM_DEMO_VERSION:-0.1.0}"
 # opendefensecloud/ocm to try an unreleased version.
 OCM_AGENT_VERSION="${OCM_AGENT_VERSION:?OCM_AGENT_VERSION must be set, see the Makefile}"
 OCM_AGENT_REPO="${OCM_AGENT_REPO:-ghcr.io/opendefensecloud}"
-# hack/dev-cluster.sh writes the cluster CA here. Unset afterwards, so only the
+# hack/dev-cluster.sh writes the cluster CA here. It is not taken from
+# SSL_CERT_FILE, which a nix shell may preset to its own bundle. Only the
 # transfers into the cluster's registry trust it, see transfer().
-CLUSTER_CA="${SSL_CERT_FILE:-$(pwd)/test/fixtures/ca.crt}"
+CLUSTER_CA="${CLUSTER_CA:-$(pwd)/test/fixtures/ca.crt}"
 unset SSL_CERT_FILE
 
 target="${1:?usage: transfer-discovery.sh <target-registry-url>}"
@@ -38,7 +39,7 @@ target="${1:?usage: transfer-discovery.sh <target-registry-url>}"
 # pushed through (a port-forward, typically). SolAr re-anchors it to the address
 # it reads the component from, so that is not baked into the deployment.
 transfer() {
-    SSL_CERT_FILE="$CLUSTER_CA" "$OCM" --config "$OCM_UPLOADERS" --config "$OCM_CONFIG" \
+    SSL_CERT_FILE="$CLUSTER_CA" NIX_SSL_CERT_FILE="$CLUSTER_CA" "$OCM" --config "$OCM_UPLOADERS" --config "$OCM_CONFIG" \
         transfer cv "$1" "$target"
 }
 
