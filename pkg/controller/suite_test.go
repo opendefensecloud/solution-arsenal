@@ -151,9 +151,10 @@ var _ = BeforeSuite(func() {
 	Expect(renderTaskReconciler.SetupWithManager(mgr)).To(Succeed())
 
 	profileReconciler = &ProfileReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: fakeRecorder,
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Recorder:  fakeRecorder,
+		APIReader: mgr.GetAPIReader(),
 	}
 	Expect(profileReconciler.SetupWithManager(mgr)).To(Succeed())
 
