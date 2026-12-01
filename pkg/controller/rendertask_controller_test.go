@@ -85,6 +85,22 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 
 			return k8sClient.Status().Update(ctx, job)
 		}
+
+		simulateJobFailure = func(job *batchv1.Job) error {
+			job.Status.Failed = 1
+			now := metav1.Now()
+			job.Status.StartTime = &now
+			for _, t := range []batchv1.JobConditionType{batchv1.JobFailureTarget, batchv1.JobFailed} {
+				job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{
+					Type:               t,
+					Status:             corev1.ConditionTrue,
+					LastProbeTime:      now,
+					LastTransitionTime: now,
+				})
+			}
+
+			return k8sClient.Status().Update(ctx, job)
+		}
 	)
 
 	Describe("RenderTask creation and job scheduling", func() {
@@ -419,6 +435,58 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			secret := &corev1.Secret{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: "render-test-task-failed", Namespace: ns.Name}, secret)
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
+		It("should not reuse the failed Job and config Secret of an earlier RenderTask with the same name", func() {
+			key := client.ObjectKey{Name: "test-task-recreated", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-recreated", Namespace: ns.Name}
+			task := validRenderTask(key.Name, ns)
+			Expect(k8sClient.Create(ctx, task)).To(Succeed())
+
+			oldJob := &batchv1.Job{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, childKey, oldJob)
+			}, eventuallyTimeout).Should(Succeed())
+			oldSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, childKey, oldSecret)).To(Succeed())
+
+			Expect(simulateJobFailure(oldJob)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobFailed)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			// envtest runs no garbage collector, so the old Job and Secret outlive their
+			// RenderTask, the same way they do until GC catches up in a real cluster.
+			Expect(k8sClient.Delete(ctx, task)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, key, &solarv1alpha1.RenderTask{}))
+			}, eventuallyTimeout).Should(BeTrue())
+			Expect(k8sClient.Get(ctx, childKey, &batchv1.Job{})).To(Succeed())
+
+			recreated := validRenderTask(key.Name, ns)
+			Expect(k8sClient.Create(ctx, recreated)).To(Succeed())
+
+			newJob := &batchv1.Job{}
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, childKey, newJob)).To(Succeed())
+				g.Expect(newJob.UID).NotTo(Equal(oldJob.UID))
+				g.Expect(metav1.IsControlledBy(newJob, recreated)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			newSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, childKey, newSecret)).To(Succeed())
+			Expect(newSecret.UID).NotTo(Equal(oldSecret.UID))
+			Expect(metav1.IsControlledBy(newSecret, recreated)).To(BeTrue())
+
+			Expect(simulateJobCompletion(newJob)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobSucceeded)).To(BeTrue())
+				g.Expect(apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeJobFailed)).To(BeNil())
 			}, eventuallyTimeout).Should(Succeed())
 		})
 

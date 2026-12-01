@@ -116,6 +116,9 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Reconcile Config Secret
 	configSecret := &corev1.Secret{}
 	err := r.Get(ctx, r.configSecretKey(res, jobNS), configSecret)
+	if err == nil && !metav1.IsControlledBy(configSecret, res) {
+		return r.deleteLeftover(ctx, configSecret)
+	}
 	if err != nil && apierrors.IsNotFound(err) {
 		createdSecret, err := r.createConfigSecret(ctx, res, jobNS)
 		if err != nil {
@@ -151,6 +154,9 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Reconcile Job
 	job := &batchv1.Job{}
 	err = r.Get(ctx, r.renderJobKey(res, jobNS), job)
+	if err == nil && !metav1.IsControlledBy(job, res) {
+		return r.deleteLeftover(ctx, job)
+	}
 	if err != nil && apierrors.IsNotFound(err) {
 		if res.Spec.TargetCredentialSecretRef != nil {
 			if err := verifyAgentCredential(ctx, r.Client, res); err != nil {
@@ -265,6 +271,18 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 		Reason:             ReasonJobScheduled,
 		Message:            fmt.Sprintf("Renderer job is running (active: %d, succeeded: %d, failed: %d)", job.Status.Active, job.Status.Succeeded, job.Status.Failed),
 	})
+}
+
+// deleteLeftover removes a Job or config Secret that carries this RenderTask's name but
+// belongs to an earlier RenderTask of the same name, so its state and config are never
+// reused. It requeues until the leftover is gone, garbage collection may still hold it.
+func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, obj client.Object) (ctrl.Result, error) {
+	ctrl.LoggerFrom(ctx).V(1).Info("Deleting leftover of an earlier RenderTask", "name", obj.GetName(), "uid", obj.GetUID())
+	if err := r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, fmt.Errorf("failed to delete leftover %s: %w", obj.GetName(), err)
+	}
+
+	return ctrl.Result{RequeueAfter: time.Second}, nil
 }
 
 func (r *RenderTaskReconciler) deleteRenderJob(ctx context.Context, res *solarv1alpha1.RenderTask, jobNS string) error {
