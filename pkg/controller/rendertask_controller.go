@@ -237,6 +237,10 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 			Reason:             ReasonJobSucceeded,
 			Message:            fmt.Sprintf("Renderer job completed successfully at %v", job.Status.CompletionTime),
 		})
+		// A pod that failed before a retry succeeded must not leave the RenderTask failed.
+		if apimeta.RemoveStatusCondition(&res.Status.Conditions, ConditionTypeJobFailed) {
+			changed = true
+		}
 
 		chartURL := r.reference(res.Spec.BaseURL, res.Spec.Repository, res.Spec.Tag)
 		if res.Status.ChartURL != chartURL {

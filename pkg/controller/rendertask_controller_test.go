@@ -438,6 +438,37 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			}, eventuallyTimeout).Should(Succeed())
 		})
 
+		It("should clear JobFailed when the Job succeeds after a failed pod", func() {
+			key := client.ObjectKey{Name: "test-task-retried-pod", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-retried-pod", Namespace: ns.Name}
+			Expect(k8sClient.Create(ctx, validRenderTask(key.Name, ns))).To(Succeed())
+
+			job := &batchv1.Job{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, childKey, job)
+			}, eventuallyTimeout).Should(Succeed())
+
+			// First pod failed, the Job retries within its backoffLimit.
+			job.Status.Failed = 1
+			job.Status.Active = 1
+			Expect(k8sClient.Status().Update(ctx, job)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobFailed)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			Expect(k8sClient.Get(ctx, childKey, job)).To(Succeed())
+			job.Status.Active = 0
+			Expect(simulateJobCompletion(job)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobSucceeded)).To(BeTrue())
+				g.Expect(apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeJobFailed)).To(BeNil())
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
 		It("should not reuse the failed Job and config Secret of an earlier RenderTask with the same name", func() {
 			key := client.ObjectKey{Name: "test-task-recreated", Namespace: ns.Name}
 			childKey := client.ObjectKey{Name: "render-test-task-recreated", Namespace: ns.Name}
