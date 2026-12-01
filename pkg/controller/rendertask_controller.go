@@ -282,7 +282,12 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 // reused. It requeues until the leftover is gone, garbage collection may still hold it.
 func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, obj client.Object) (ctrl.Result, error) {
 	ctrl.LoggerFrom(ctx).V(1).Info("Deleting leftover of an earlier RenderTask", "name", obj.GetName(), "uid", obj.GetUID())
-	if err := r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+	// The UID precondition keeps a same-name replacement created since the Get from being deleted.
+	uid := obj.GetUID()
+	if err := r.Delete(ctx, obj,
+		client.PropagationPolicy(metav1.DeletePropagationBackground),
+		client.Preconditions{UID: &uid},
+	); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, fmt.Errorf("failed to delete leftover %s: %w", obj.GetName(), err)
 	}
 
