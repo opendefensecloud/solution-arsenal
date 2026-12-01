@@ -10,6 +10,7 @@ import (
 	"go.opendefense.cloud/kit/envtest"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -170,6 +171,37 @@ var _ = Describe("Release", func() {
 					},
 				}
 			})
+		})
+	})
+
+	Context("Release antiAffinity validation", func() {
+		newRelease := func(selector *metav1.LabelSelector) *solarv1alpha1.Release {
+			return &solarv1alpha1.Release{
+				Namespace:    ns.Name,
+				GenerateName: "test-",
+				Spec: solarv1alpha1.ReleaseSpec{
+					ComponentVersionRef: solarv1alpha1.ObjectReference{Name: "my-component-v1"},
+					UniqueName:          "my-component",
+					AntiAffinity:        selector,
+				},
+			}
+		}
+		invalid := &metav1.LabelSelector{MatchLabels: map[string]string{"a": "has space"}}
+
+		It("should reject an invalid selector on create", func() {
+			err := k8sClient.Create(ctx, newRelease(invalid))
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an invalid selector to be rejected, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("spec.antiAffinity.matchLabels"))
+		})
+
+		It("should reject a change to an invalid selector", func() {
+			rel := newRelease(&metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}})
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, rel)
+
+			rel.Spec.AntiAffinity = invalid
+			err := k8sClient.Update(ctx, rel)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an invalid selector to be rejected, got %v", err)
 		})
 	})
 })
