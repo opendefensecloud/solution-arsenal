@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -100,6 +101,20 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			}
 
 			return k8sClient.Status().Update(ctx, job)
+		}
+
+		// releaseForegroundDeletion stands in for the garbage collector envtest lacks: it drops
+		// the foregroundDeletion finalizer so a foreground-deleted object actually goes away.
+		releaseForegroundDeletion = func(obj client.Object) error {
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if obj.GetDeletionTimestamp() == nil {
+				return nil
+			}
+			obj.SetFinalizers(slices.DeleteFunc(obj.GetFinalizers(), func(f string) bool { return f == metav1.FinalizerDeleteDependents }))
+
+			return client.IgnoreNotFound(k8sClient.Update(ctx, obj))
 		}
 	)
 
@@ -518,6 +533,9 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 
 			newJob := &batchv1.Job{}
 			Eventually(func(g Gomega) {
+				childMeta := metav1.ObjectMeta{Name: childKey.Name, Namespace: childKey.Namespace}
+				g.Expect(releaseForegroundDeletion(&batchv1.Job{ObjectMeta: childMeta})).To(Succeed())
+				g.Expect(releaseForegroundDeletion(&corev1.Secret{ObjectMeta: childMeta})).To(Succeed())
 				g.Expect(k8sClient.Get(ctx, childKey, newJob)).To(Succeed())
 				g.Expect(newJob.UID).NotTo(Equal(oldJob.UID))
 				g.Expect(metav1.IsControlledBy(newJob, recreated)).To(BeTrue())

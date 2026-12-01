@@ -292,9 +292,10 @@ func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1a
 
 	ctrl.LoggerFrom(ctx).V(1).Info("Deleting leftover of an earlier RenderTask", "name", obj.GetName(), "uid", obj.GetUID())
 	// The UID precondition keeps a same-name replacement created since the Get from being deleted.
+	// Foreground keeps the Job until its pods are gone, so an old pod cannot push after the new Job.
 	uid := obj.GetUID()
 	if err := r.Delete(ctx, obj,
-		client.PropagationPolicy(metav1.DeletePropagationBackground),
+		client.PropagationPolicy(metav1.DeletePropagationForeground),
 		client.Preconditions{UID: &uid},
 	); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, fmt.Errorf("failed to delete leftover %s: %w", obj.GetName(), err)
