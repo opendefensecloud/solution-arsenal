@@ -469,6 +469,22 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			}, eventuallyTimeout).Should(Succeed())
 		})
 
+		It("should not delete a same-name Secret that no RenderTask owns", func() {
+			key := client.ObjectKey{Name: "test-task-foreign", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-foreign", Namespace: ns.Name}
+			foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: childKey.Name, Namespace: childKey.Namespace}}
+			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+			Expect(k8sClient.Create(ctx, validRenderTask(key.Name, ns))).To(Succeed())
+
+			Consistently(func(g Gomega) {
+				s := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, childKey, s)).To(Succeed())
+				g.Expect(s.UID).To(Equal(foreign.UID))
+				g.Expect(s.DeletionTimestamp).To(BeNil())
+				g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, childKey, &batchv1.Job{}))).To(BeTrue())
+			}, 3*time.Second).Should(Succeed())
+		})
+
 		It("should not reuse the failed Job and config Secret of an earlier RenderTask with the same name", func() {
 			key := client.ObjectKey{Name: "test-task-recreated", Namespace: ns.Name}
 			childKey := client.ObjectKey{Name: "render-test-task-recreated", Namespace: ns.Name}

@@ -117,7 +117,7 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	configSecret := &corev1.Secret{}
 	err := r.Get(ctx, r.configSecretKey(res, jobNS), configSecret)
 	if err == nil && !metav1.IsControlledBy(configSecret, res) {
-		return r.deleteLeftover(ctx, configSecret)
+		return r.deleteLeftover(ctx, res, configSecret)
 	}
 	if err != nil && apierrors.IsNotFound(err) {
 		createdSecret, err := r.createConfigSecret(ctx, res, jobNS)
@@ -155,7 +155,7 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	job := &batchv1.Job{}
 	err = r.Get(ctx, r.renderJobKey(res, jobNS), job)
 	if err == nil && !metav1.IsControlledBy(job, res) {
-		return r.deleteLeftover(ctx, job)
+		return r.deleteLeftover(ctx, res, job)
 	}
 	if err != nil && apierrors.IsNotFound(err) {
 		if res.Spec.TargetCredentialSecretRef != nil {
@@ -280,7 +280,16 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 // deleteLeftover removes a Job or config Secret that carries this RenderTask's name but
 // belongs to an earlier RenderTask of the same name, so its state and config are never
 // reused. It requeues until the leftover is gone, garbage collection may still hold it.
-func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, obj client.Object) (ctrl.Result, error) {
+// An object at that name not controlled by an earlier RenderTask is left alone.
+func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1alpha1.RenderTask, obj client.Object) (ctrl.Result, error) {
+	ref := metav1.GetControllerOf(obj)
+	if ref == nil || ref.APIVersion != solarv1alpha1.SchemeGroupVersion.String() || ref.Kind != "RenderTask" || ref.Name != res.Name {
+		r.Recorder.Eventf(res, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile",
+			"%s is not owned by a RenderTask, refusing to replace it", obj.GetName())
+
+		return ctrl.Result{}, fmt.Errorf("%s exists and is not owned by a RenderTask named %s", obj.GetName(), res.Name)
+	}
+
 	ctrl.LoggerFrom(ctx).V(1).Info("Deleting leftover of an earlier RenderTask", "name", obj.GetName(), "uid", obj.GetUID())
 	// The UID precondition keeps a same-name replacement created since the Get from being deleted.
 	uid := obj.GetUID()
