@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3401,6 +3401,7 @@
 <h1 id="profile-controller-documentation">Profile Controller Documentation<a class="headerlink" href="#profile-controller-documentation" title="Permanent link">¶</a></h1>
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">¶</a></h2>
 <p>The Profile controller manages the lifecycle of <code>Profile</code> custom resources in SolAr. It evaluates each Profile's <code>targetSelector</code> label selector against Targets in the same namespace and, when a <code>ReferenceGrant</code> permits it, against Targets in other namespaces as well. It creates or deletes <code>ReleaseBinding</code> resources accordingly.</p>
+<p>Each owned binding follows the Profile's <code>releaseRef</code>. When <code>releaseRef</code> changes, the controller updates the existing bindings in place rather than recreating them, so a Target is never rendered without its binding during the switch.</p>
 <p>A Profile is the mechanism for automated, fleet-wide rollouts: rather than manually binding each Target to a Release, an operator defines a Profile that continuously keeps the binding set in sync with the set of matching Targets.</p>
 <p><code>ReleaseBinding</code> resources are always created in the <strong>Profile's namespace</strong>. When the matched Target lives in a different namespace, the binding carries <code>spec.targetNamespace</code> pointing to the Target's namespace. The Target controller discovers these cross-namespace bindings using the same <code>ReferenceGrant</code>. See <a href="../../user-guide/reference-grants/">ReferenceGrants</a> for details.</p>
 <h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">¶</a></h2>
@@ -3483,6 +3484,7 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <li>If none remain, removes <code>solar.opendefense.cloud/release-ref</code> from the Release.</li>
 <li>Removes <code>solar.opendefense.cloud/profile-finalizer</code> from the Profile, allowing it to be garbage-collected.</li>
 </ol>
+<p>Outside deletion, every reconcile also removes <code>solar.opendefense.cloud/release-ref</code> from other Releases in the namespace that no other Profile and no ReleaseBinding references anymore, for example the previous Release after a <code>releaseRef</code> change. Profiles and ReleaseBindings that are being deleted still count as references here, so the Release stays protected until they are fully gone.</p>
 <p>Note: <code>solar.opendefense.cloud/release-ref</code> is a shared finalizer — both the Profile controller and the ReleaseBinding controller place it on a Release. The reference count check always considers both Profiles and ReleaseBindings before removing it.</p>
 <h3 id="operational-risk-profile-stuck-in-terminating">Operational risk: Profile stuck in Terminating<a class="headerlink" href="#operational-risk-profile-stuck-in-terminating" title="Permanent link">¶</a></h3>
 <p>Because the Profile controller explicitly waits for every owned ReleaseBinding to be fully removed from the API before proceeding, a permanently stuck ReleaseBinding will block Profile deletion indefinitely. This can happen if the ReleaseBinding controller has a bug that prevents it from removing <code>solar.opendefense.cloud/releasebinding-finalizer</code> from a binding that has already been marked for deletion.</p>
