@@ -487,7 +487,7 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 		It("should not delete a same-name Secret that no RenderTask owns", func() {
 			key := client.ObjectKey{Name: "test-task-foreign", Namespace: ns.Name}
 			childKey := client.ObjectKey{Name: "render-test-task-foreign", Namespace: ns.Name}
-			foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: childKey.Name, Namespace: childKey.Namespace}}
+			foreign := &corev1.Secret{Name: childKey.Name, Namespace: childKey.Namespace}
 			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
 			Expect(k8sClient.Create(ctx, validRenderTask(key.Name, ns))).To(Succeed())
 
