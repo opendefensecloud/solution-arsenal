@@ -3365,14 +3365,9 @@ Pipeline</a>):</p>
 <span class="go">render-rel-ocm-demo-release-a1b2c   2026-07-24T11:27:02Z</span>
 <span class="go">render-tgt-cluster-1-0              2026-07-24T11:27:11Z</span>
 </code></pre></div>
-<p>Let's create a port-forward to the cluster to look inside the zot-deploy
-registry:</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>port-forward<span class="w"> </span>-n<span class="w"> </span>zot<span class="w"> </span>svc/zot-deploy<span class="w"> </span><span class="m">4444</span>:443<span class="w"> </span><span class="p">&amp;</span>
-</code></pre></div>
-<p>The zot UI can now be accessed at
-<a href="https://localhost:4444/explore">https://localhost:4444</a> — you'll find both
-the <code>test/release-ocm-demo-release</code> chart and the <code>test/bootstrap-cluster-1</code>
-chart that bundles it.</p>
+<p>Open the <a href="https://172.30.255.201:443/explore">zot-deploy UI</a> to inspect the
+<code>test/release-ocm-demo-release</code> chart and the <code>test/bootstrap-cluster-1</code> chart
+that bundles it.</p>
 <h2 id="create-a-helm-release-for-the-bootstrap-chart">Create a helm release for the bootstrap chart<a class="headerlink" href="#create-a-helm-release-for-the-bootstrap-chart" title="Permanent link">¶</a></h2>
 <p>Now that the desired state in form of the bootstrap chart was rendered and
 pushed to the registry, it can be deployed to the cluster.</p>
@@ -3413,7 +3408,7 @@ pushed to the registry, it can be deployed to the cluster.</p>
 <span class="w">          </span><span class="no">"password":"user",</span>
 <span class="w">          </span><span class="no">"auth":"dXNlcjp1c2Vy"</span>
 <span class="w">        </span><span class="no">},</span>
-<span class="w">        </span><span class="no">"10.96.200.10:443": {</span>
+<span class="w">        </span><span class="no">"172.30.255.200:443": {</span>
 <span class="w">          </span><span class="no">"username":"user",</span>
 <span class="w">          </span><span class="no">"password":"user",</span>
 <span class="w">          </span><span class="no">"auth":"dXNlcjp1c2Vy"</span>

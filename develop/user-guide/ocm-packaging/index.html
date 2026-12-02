@@ -3519,9 +3519,8 @@ OCI image resources and local blobs with an OCI <code>globalAccess</code> are av
 in the values template's <code>.OCIResources</code> map. Local blobs containing no OCI
 content, such as the values template itself, are skipped. OCI content held
 as a local blob without <code>globalAccess</code> causes discovery or rendering to fail.</p>
-<p>When a resource's repository path is within the component repository's
-namespace, SolAr uses the discovery registry's host. References outside
-that namespace retain their original host.</p>
+<p>Upload artifacts to registry addresses reachable by discovery, the renderer,
+and target nodes.</p>
 <h2 id="component-references">Component references<a class="headerlink" href="#component-references" title="Permanent link">¶</a></h2>
 <p>Component references (<code>componentReferences</code>) are currently ignored.
 Referenced components are not listed or deployed together with the

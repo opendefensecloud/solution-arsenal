@@ -1817,10 +1817,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#port-conflicts" class="md-nav__link">
+  <a href="#loadbalancers-pending" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Port Conflicts
+        LoadBalancers Pending
       
     </span>
   </a>
@@ -3700,10 +3700,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#port-conflicts" class="md-nav__link">
+  <a href="#loadbalancers-pending" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Port Conflicts
+        LoadBalancers Pending
       
     </span>
   </a>
@@ -3830,35 +3830,66 @@ manual prerequisite, the Makefile provisions it into <code>bin/</code> automatic
 </tbody>
 </table>
 <h2 id="accessing-registries">Accessing Registries<a class="headerlink" href="#accessing-registries" title="Permanent link">¶</a></h2>
-<p>The Zot registries use ClusterIP services. Use <code>kubectl port-forward</code> to access them:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># Terminal 1: Forward zot-discovery</span>
-kubectl<span class="w"> </span>-n<span class="w"> </span>zot<span class="w"> </span>port-forward<span class="w"> </span>svc/zot-discovery<span class="w"> </span><span class="m">4443</span>:443
-
-<span class="c1"># Terminal 2: Forward zot-deploy</span>
-kubectl<span class="w"> </span>-n<span class="w"> </span>zot<span class="w"> </span>port-forward<span class="w"> </span>svc/zot-deploy<span class="w"> </span><span class="m">4444</span>:443
+<p>The Zot registries use LoadBalancer services provided by
+<a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">cloud-provider-kind</a>, started
+by <code>hack/dev-cluster.sh</code>. Addresses are fixed in <code>test/fixtures/zot-services.yaml</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Registry</th>
+<th>Address</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>zot-discovery</td>
+<td><code>172.30.255.200:443</code></td>
+</tr>
+<tr>
+<td>zot-deploy</td>
+<td><code>172.30.255.201:443</code></td>
+</tr>
+<tr>
+<td>zot-discovery-2 (chaining)</td>
+<td><code>172.30.255.202:443</code></td>
+</tr>
+</tbody>
+</table>
+<p>Setup creates the <code>solar-kind</code> network (override with <code>KIND_NETWORK</code>) on
+<code>172.30.0.0/16</code>, restricting automatic
+addresses to <code>172.30.0.0/24</code> to reserve the registry IPs. It uses
+<code>KIND_EXPERIMENTAL_DOCKER_NETWORK</code>, which triggers Kind's unsupported-feature
+warning. Only one registry stack can use these IPs at a time across dev, UI
+and E2E clusters.</p>
+<p>Upload OCM content to the address reachable by its consumers. On macOS, setup
+starts a Squid proxy at <code>KIND_PROXY_URL</code> (default: <code>http://127.0.0.1:18080</code>).
+OCM transfers and E2E registry clients use it to reach the registry IPs.
+Linux uses direct access; pass <code>KIND_PROXY_ENABLED=true</code> to Make to test the
+proxy there, or <code>false</code> to disable it on macOS. Host clients still trust
+<code>test/fixtures/ca.crt</code>.
+For other CLI clients on macOS, set <code>HTTPS_PROXY</code> to this URL and
+<code>NO_PROXY=localhost,127.0.0.1,::1</code>. Stop the proxy with <code>make kind-proxy-stop</code>.</p>
+<p>For the commands below:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">DISCOVERY_IP</span><span class="o">=</span><span class="m">172</span>.30.255.200
+<span class="nv">DEPLOY_IP</span><span class="o">=</span><span class="m">172</span>.30.255.201
 </code></pre></div>
-<p>Then access at:</p>
-<ul>
-<li><strong>zot-discovery</strong>: <code>https://localhost:4443</code></li>
-<li><strong>zot-deploy</strong>: <code>https://localhost:4444</code></li>
-</ul>
 <h3 id="pushing-images">Pushing Images<a class="headerlink" href="#pushing-images" title="Permanent link">¶</a></h3>
 <p>Tag and push images to the local registries:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Push to zot-discovery</span>
 docker<span class="w"> </span>tag<span class="w"> </span>localhost/local/solar-discovery-worker:dev.*<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>localhost:4443/solar-discovery-worker:local
-docker<span class="w"> </span>push<span class="w"> </span>localhost:4443/solar-discovery-worker:local
+<span class="w">    </span><span class="si">${</span><span class="nv">DISCOVERY_IP</span><span class="si">}</span>:443/solar-discovery-worker:local
+docker<span class="w"> </span>push<span class="w"> </span><span class="si">${</span><span class="nv">DISCOVERY_IP</span><span class="si">}</span>:443/solar-discovery-worker:local
 
 <span class="c1"># Push to zot-deploy</span>
 docker<span class="w"> </span>tag<span class="w"> </span>localhost/local/solar-apiserver:dev.*<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>localhost:4444/solar-apiserver:local
-docker<span class="w"> </span>push<span class="w"> </span>localhost:4444/solar-apiserver:local
+<span class="w">    </span><span class="si">${</span><span class="nv">DEPLOY_IP</span><span class="si">}</span>:443/solar-apiserver:local
+docker<span class="w"> </span>push<span class="w"> </span><span class="si">${</span><span class="nv">DEPLOY_IP</span><span class="si">}</span>:443/solar-apiserver:local
 </code></pre></div>
 <h3 id="pulling-images">Pulling Images<a class="headerlink" href="#pulling-images" title="Permanent link">¶</a></h3>
 <p>Configure your local Kubernetes cluster to pull from the local registries:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Create image pull secret if needed</span>
 kubectl<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> </span>docker-registry<span class="w"> </span>zot-creds<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--docker-server<span class="o">=</span>localhost:4443<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--docker-server<span class="o">=</span><span class="si">${</span><span class="nv">DISCOVERY_IP</span><span class="si">}</span>:443<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--docker-username<span class="o">=</span>admin<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--docker-password<span class="o">=</span>admin<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>-n<span class="w"> </span>your-namespace
@@ -3882,11 +3913,10 @@ kubectl<span class="w"> </span>patch<span class="w"> </span>serviceaccount<span 
 </code></pre></div>
 <p>This will:</p>
 <ol>
-<li>Wait for zot-discovery to be ready</li>
-<li>Start a port-forward to zot-discovery</li>
-<li>Transfer the ocm-demo component and the released solar-agent component via
-   OCM (using <code>test/fixtures/e2e/ocmconfig</code>, which trusts the cluster CA)</li>
-<li>Clean up the port-forward (always, via a trap)</li>
+<li>Wait for Zot and its fixed LoadBalancer address</li>
+<li>Transfer the ocm-demo and released solar-agent components to
+   <code>https://172.30.255.200:443/test</code>, using <code>test/fixtures/e2e/ocmconfig</code> for
+   credentials and <code>SSL_CERT_FILE</code> for the cluster CA</li>
 </ol>
 <p>Since <code>make dev-cluster</code> deploys solar-discovery in scan mode with the discovery
 Zot already registered, you do not apply a <code>Registry</code> yourself. A few seconds
@@ -3922,7 +3952,7 @@ after the transfer the discovery worker scans the registry and creates the
 <tr>
 <td><code>OCM_CONFIG</code></td>
 <td><code>./test/fixtures/e2e/ocmconfig</code></td>
-<td>Registry credentials; consumer hostname and port must match the port-forward.</td>
+<td>Registry credentials for the discovery LoadBalancer.</td>
 </tr>
 <tr>
 <td><code>OCM_UPLOADERS</code></td>
@@ -3948,11 +3978,6 @@ after the transfer the discovery worker scans the registry and creates the
 <td><code>OCM_AGENT_REPO</code></td>
 <td><code>ghcr.io/opendefensecloud</code></td>
 <td>Where the solar-agent component is read from. Point it at a CTF to try an unreleased version, see below.</td>
-</tr>
-<tr>
-<td><code>LOCAL_PORT</code></td>
-<td><code>4443</code></td>
-<td>Discovery port-forward port; also update the port in <code>OCM_CONFIG</code> when overriding.</td>
 </tr>
 </tbody>
 </table>
@@ -4099,8 +4124,11 @@ kubectl<span class="w"> </span>get<span class="w"> </span>certificates<span clas
 <p>Verify images are loaded into Kind:</p>
 <div class="highlight"><pre><span></span><code>kind<span class="w"> </span>get<span class="w"> </span>images<span class="w"> </span>--name<span class="w"> </span>solar-dev
 </code></pre></div>
-<h3 id="port-conflicts">Port Conflicts<a class="headerlink" href="#port-conflicts" title="Permanent link">¶</a></h3>
-<p>If ports 4443 or 4444 are in use, modify the service port in the respective values files under <code>test/fixtures/</code>.</p>
+<h3 id="loadbalancers-pending">LoadBalancers Pending<a class="headerlink" href="#loadbalancers-pending" title="Permanent link">¶</a></h3>
+<p>Another cluster may already own the fixed registry IPs. Check
+<code>docker network inspect solar-kind</code> and <code>docker logs solar-kind-cloud-provider</code>.
+Delete the unused cluster with <code>kind delete cluster --name &lt;name&gt;</code>; the provider
+will release its addresses and retry.</p>
 
 
 

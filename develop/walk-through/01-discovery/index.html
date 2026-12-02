@@ -3292,7 +3292,7 @@ in the <code>test</code> namespace.</p>
 <span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">zot-webhook</span>
 <span class="w">  </span><span class="nt">namespace</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">test</span>
 <span class="nt">spec</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.96.200.10:443</span>
+<span class="w">  </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">172.30.255.200:443</span>
 <span class="w">  </span><span class="nt">flavor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">zot</span>
 <span class="w">  </span><span class="nt">webhookPath</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">events</span>
 <span class="w">  </span><span class="nt">solarSecretRef</span><span class="p">:</span>
@@ -3302,20 +3302,10 @@ in the <code>test</code> namespace.</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>apply<span class="w"> </span>-f<span class="w"> </span>registry.yaml
 </code></pre></div>
 <blockquote>
-<p><strong>Why an IP, not a DNS name?</strong> This <code>hostname</code> gets stamped verbatim into
-every discovered <code>ComponentVersion</code>'s resource references — including
-container image references. Those images are later pulled by a target
-cluster's kubelet/containerd directly on the node, which (unlike pods) does
-not use the cluster's CoreDNS and can't resolve <code>*.svc.cluster.local</code>
-names. <code>zot-discovery</code>'s dev-cluster Service is pinned to a fixed
-<code>ClusterIP</code> specifically so it can be referenced this way. The render/deploy
-registry (<code>zot-deploy</code>) doesn't need this treatment: its hostname is only
-ever resolved by Flux's <code>OCIRepository</code> fetches, which run from a pod and
-use CoreDNS normally. Kubelet/containerd DNS is host-controlled and independent
-of Kubernetes Service DNS, so a <code>*.svc.cluster.local</code> hostname is not guaranteed
-to resolve on the node in any cluster. Use a registry hostname/IP that's routable
-from the nodes, or configure a containerd registry mirror/host alias that maps a
-kubelet-resolvable name to the in-cluster registry.</p>
+<p>The dev cluster pins the discovery LoadBalancer to <code>172.30.255.200</code>.
+Uploads and resource consumers use this same address. It must be reachable
+from your host, pods and target nodes: kubelet/containerd pulls images on the
+node and cannot rely on cluster Service DNS.</p>
 </blockquote>
 <div class="highlight"><pre><span></span><code><span class="gp">$ </span>kubectl<span class="w"> </span>get<span class="w"> </span>registries<span class="w"> </span>-n<span class="w"> </span><span class="nb">test</span>
 <span class="go">NAME          CREATED AT</span>
@@ -3346,8 +3336,8 @@ conflict.</p>
 pointed at <code>solar-discovery.solar-system.svc.cluster.local</code> — since the
 Deployment stays in <code>solar-system</code>, no further wiring is needed.</p>
 <h2 id="transfer-example-component-version">Transfer example component version<a class="headerlink" href="#transfer-example-component-version" title="Permanent link">¶</a></h2>
-<p>Start a local port-forward for the zot-discovery registry.</p>
-<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>port-forward<span class="w"> </span>-n<span class="w"> </span>zot<span class="w"> </span>svc/zot-discovery<span class="w"> </span><span class="m">4443</span>:443<span class="w"> </span><span class="p">&amp;</span>
+<p>Read the discovery registry's LoadBalancer address.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">DISCOVERY_IP</span><span class="o">=</span><span class="k">$(</span>kubectl<span class="w"> </span>-n<span class="w"> </span>zot<span class="w"> </span>get<span class="w"> </span>svc<span class="w"> </span>zot-discovery<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.status.loadBalancer.ingress[0].ip}'</span><span class="k">)</span>
 </code></pre></div>
 <p>Prepare the CA certificate of zot and the <code>ocmconfig</code> for the <code>ocm transfer</code>
 command.</p>
@@ -3361,8 +3351,8 @@ command.</p>
 <span class="w">    </span><span class="nt">consumers</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">identity</span><span class="p">:</span>
 <span class="w">          </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">OCIRegistry</span>
-<span class="w">          </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">localhost</span>
-<span class="w">          </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="s">"4443"</span>
+<span class="w">          </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">172.30.255.200</span>
+<span class="w">          </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="s">"443"</span>
 <span class="w">        </span><span class="nt">credentials</span><span class="p">:</span>
 <span class="w">          </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Credentials/v1</span>
 <span class="w">            </span><span class="nt">properties</span><span class="p">:</span>
@@ -3378,14 +3368,10 @@ so the uploader and credential documents are merged.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">SSL_CERT_FILE</span><span class="o">=</span>./ca.crt<span class="w"> </span>./bin/go/ocm2<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--config<span class="w"> </span>./test/fixtures/ocm-uploaders.yaml<span class="w"> </span>--config<span class="w"> </span>./ocmconfig<span class="w"> </span>transfer<span class="w"> </span>cv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="s1">'ctf::./test/fixtures/ocm-demo-ctf//opendefense.cloud/ocm-demo:0.1.0'</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>https://localhost:4443/test
+<span class="w">  </span><span class="s2">"https://</span><span class="si">${</span><span class="nv">DISCOVERY_IP</span><span class="si">}</span><span class="s2">:443/test"</span>
 </code></pre></div>
-<p>The reference recorded for each resource carries whichever hostname the
-transfer was pushed through — here the <code>localhost:4443</code> port-forward. SolAr
-re-anchors it to the address it reads the component from, so that is not baked
-into the deployment.</p>
-<p>Take a look at the discovery registry: <a href="https://localhost:4443/explore">https://localhost:4443/explore</a>. The
-component versions as well as the component descriptors were added.</p>
+<p>Open <code>https://${DISCOVERY_IP}:443/explore</code> to see the uploaded component versions
+and component descriptors.</p>
 <p>The <code>ComponentVersion</code> was discovered by SolAr:</p>
 <div class="highlight"><pre><span></span><code><span class="gp">$ </span>kubectl<span class="w"> </span>get<span class="w"> </span>componentversions<span class="w"> </span>-n<span class="w"> </span><span class="nb">test</span>
 <span class="go">NAME                                 CREATED AT</span>
