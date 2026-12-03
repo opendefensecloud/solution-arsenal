@@ -93,8 +93,8 @@ instance. The pipeline is defined by the `solar-catalog-transfer`
   `ocm-transfer-pipeline` must run the OCM v2 CLI (the `ocm2-tools` image).
   Templates that still use `ocm-tools` run the v1 CLI and do not work with
   SOLAR's v2 packages.
-- Source packages pushed through the address ARC reaches the source registry
-  by. An OCM v2 package records the address its images and charts were pushed
+- Source packages pushed to the source registry through the same address
+  that ARC uses to reach it. An OCM v2 package records the address its images and charts were pushed
   through, and the pipeline pulls them from exactly that address.
 - RBAC setup to allow ARC to access the source cluster, as described in [Access setup](#access-setup).
 
