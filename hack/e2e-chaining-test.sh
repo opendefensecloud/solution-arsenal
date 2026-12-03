@@ -210,6 +210,9 @@ verify_dest_discovery() {
     local src_digests dst_digests
     src_digests="$(resource_digests kubectl_source "${SOURCE_NS}")"
     dst_digests="$(resource_digests kubectl_dest "${DEST_NS}")"
+    # A tag like 1.0 can match on both sides with different content, only digests prove the copy.
+    [[ "${src_digests}" != *=[!@]* ]] \
+        || fail "source resources are not pinned by digest: ${src_digests}"
     [[ -n "${dst_digests}" && "${dst_digests}" == "${src_digests}" ]] \
         || fail "destination resources '${dst_digests}' differ from the source '${src_digests}'"
     log "destination discovery has ${COMPONENT_NAME} @ ${registry}"
