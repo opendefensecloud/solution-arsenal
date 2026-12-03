@@ -77,10 +77,12 @@ jobs:
             echo "source=tag" >> $GITHUB_OUTPUT
           else
             # For pull requests and other refs, compute a semver version
-            # Format: 0.0.0-pr.<pr_number>.<short_sha>
+            # Format: 0.0.0-pr.<pr_number>.g<short_sha>
+            # The "g" prefix keeps the identifier alphanumeric: an all-digit
+            # SHA with a leading zero (e.g. 0553666) is invalid SemVer.
             PR_NUMBER=${{ github.event.pull_request.number }}
             SHORT_SHA=$(echo ${{ github.sha }} | cut -c1-7)
-            VERSION="0.0.0-pr.${PR_NUMBER}.${SHORT_SHA}"
+            VERSION="0.0.0-pr.${PR_NUMBER}.g${SHORT_SHA}"
             echo "source=computed" >> $GITHUB_OUTPUT
           fi
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
