@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -6405,7 +6405,7 @@ It specifies which component version to release and its deployment configuration
 </tr>
 <tr>
 <td><code>antiAffinity</code> <em><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#labelselector-v1-meta">LabelSelector</a></em></td>
-<td>AntiAffinity defines exclusion rules. If another Release matching this<br>label selector is already bound to the same Target, this Release should<br>not be deployed there (or a conflict condition should be raised).</td>
+<td>AntiAffinity excludes this Release from a Target that also gets a Release<br>whose labels match the selector. The rule works in both directions: of<br>two conflicting Releases the one with the higher Priority is deployed,<br>and the other is filtered, which shows in the Target's status.<br>An empty selector is rejected; leave the field out for no exclusion.<br>Two Releases of the same component are handled by UniqueName instead.</td>
 <td></td>
 <td>Optional: {} <br></td>
 </tr>
