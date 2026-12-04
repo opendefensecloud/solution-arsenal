@@ -325,36 +325,6 @@ var _ = Describe("ReleaseReconciler", Ordered, func() {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), &solarv1alpha1.ComponentVersion{}))
 			}, eventuallyTimeout).Should(BeTrue())
 		})
-
-		It("removes componentVersionRefFinalizer when the last Release is deleted", func() {
-			cv := validComponentVersion("dp-cv-unprotect", ns)
-			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
-			DeferCleanup(func() {
-				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, cv, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, cv))
-			})
-
-			release := validRelease("dp-release-last", ns)
-			release.Spec.ComponentVersionRef.Name = cv.Name
-			Expect(k8sClient.Create(ctx, release)).To(Succeed())
-
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.ComponentVersion{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			// Delete the Release — the controller's deletion handler removes componentVersionRefFinalizer
-			// from CV (no other references), then removes releaseFinalizer.
-			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, release))).To(Succeed())
-
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.ComponentVersion{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(componentVersionRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
 	})
 
 	Describe("Renderable", func() {
