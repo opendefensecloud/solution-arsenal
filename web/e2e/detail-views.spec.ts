@@ -190,3 +190,52 @@ test.describe("resource detail views", () => {
     ).toBeVisible();
   });
 });
+
+test.describe("YAML editor", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("validates and saves YAML edited fullscreen", async ({ page }) => {
+    await seedMocks(page);
+
+    const patches: unknown[] = [];
+    await page.route(
+      (url) =>
+        url.pathname === `/api/namespaces/${NS}/targets/${TARGET.metadata.name}`,
+      (route) => {
+        const request = route.request();
+        const isPatch = request.method() === "PATCH";
+        if (isPatch) patches.push(request.postDataJSON());
+        return route.fulfill({
+          json: { ...TARGET, spec: { ...TARGET.spec, userdata: { replicas: isPatch ? 3 : 2 } } },
+        });
+      },
+    );
+
+    await page.goto(`/targets/${NS}/${TARGET.metadata.name}`);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const parent = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
+    const label = "Userdata (YAML)";
+    const editor = parent.getByRole("textbox", { name: label });
+    const save = parent.getByRole("button", { name: "Save" });
+
+    await parent.getByRole("button", { name: `Maximize ${label}` }).click();
+    const fullscreen = page.getByRole("dialog", { name: label });
+    const expandedEditor = fullscreen.getByRole("textbox", { name: label });
+    await expect(expandedEditor).toHaveText("replicas: 2");
+    await expandedEditor.fill("replicas: [");
+    await expect(fullscreen.getByRole("status")).toHaveText(/flow sequence/i);
+    await fullscreen.getByRole("button", { name: `Restore ${label}` }).click();
+    await expect(fullscreen).toBeHidden();
+    await save.click();
+    await expect(editor).toHaveAccessibleDescription(/flow sequence/i);
+    expect(patches).toEqual([]);
+
+    await editor.fill("replicas: 3");
+
+    await save.click();
+    await expect(parent).toBeHidden();
+    expect(patches).toEqual([
+      [{ op: "add", path: "/spec/userdata", value: { replicas: 3 } }],
+    ]);
+  });
+});

@@ -20,6 +20,21 @@ export type ReleaseForm = {
 
 export type ReleaseFormErrors = Partial<Record<keyof ReleaseForm, string>>
 
+export function clearEditedYamlErrors(
+  errors: ReleaseFormErrors,
+  patch: Partial<ReleaseForm>
+): ReleaseFormErrors {
+  const clearAntiAffinity = patch.antiAffinity !== undefined && errors.antiAffinity !== undefined
+  const clearValues = patch.values !== undefined && errors.values !== undefined
+  return clearAntiAffinity || clearValues
+    ? {
+        ...errors,
+        ...(clearAntiAffinity ? { antiAffinity: undefined } : {}),
+        ...(clearValues ? { values: undefined } : {}),
+      }
+    : errors
+}
+
 export const emptyReleaseForm: ReleaseForm = {
   componentVersion: '',
   componentVersionNamespace: '',

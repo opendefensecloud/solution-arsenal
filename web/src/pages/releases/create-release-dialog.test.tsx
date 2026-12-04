@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { EditorView } from '@codemirror/view'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { CreateReleaseDialog } from './create-release-dialog'
@@ -42,6 +43,12 @@ const expectOption = (name: string) => waitFor(() => expect(options()).toContain
 
 const set = (label: RegExp | string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+function setYaml(name: string, text: string) {
+  const textbox = screen.getByRole('textbox', { name })
+  const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor')!)!
+  act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }))
+}
 
 function wrap(children: ReactNode) {
   const qc = new QueryClient()
@@ -119,8 +126,8 @@ describe('CreateReleaseDialog', () => {
     set(/unique name/i, 'kyverno')
     set(/priority/i, '7')
     set(/failed job ttl/i, '120')
-    set(/anti-affinity/i, 'matchLabels:\n  app: x')
-    set(/^values/i, 'replicas: 2')
+    setYaml('Anti-affinity label selector (YAML, optional)', 'matchLabels:\n  app: x')
+    setYaml('Values (YAML, optional)', 'replicas: 2')
     fireEvent.click(screen.getByRole('button', { name: /create/i }))
     expect(mutate).toHaveBeenCalledWith(
       {

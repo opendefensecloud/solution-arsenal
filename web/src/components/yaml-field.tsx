@@ -1,15 +1,56 @@
 // Copyright 2026 BWI GmbH and Solution Arsenal contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { parse, stringify } from 'yaml'
-import { inputCls } from '@/components/ui/controls'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Maximize2, Minimize2 } from 'lucide-react'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { yaml } from '@codemirror/lang-yaml'
+import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { diagnosticCount, forEachDiagnostic, linter, setDiagnosticsEffect } from '@codemirror/lint'
+import { Compartment, EditorState, type Range } from '@codemirror/state'
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+  placeholder as editorPlaceholder,
+} from '@codemirror/view'
+import { tags } from '@lezer/highlight'
+import {
+  parse,
+  parseDocument,
+  stringify,
+  visit,
+  YAMLParseError,
+  type Document,
+  type Range as YamlRange,
+} from 'yaml'
+
+function unresolvedAliasRange(doc: Document): YamlRange | undefined {
+  const anchors = new Set<string>()
+  let range: YamlRange | undefined
+  visit(doc, {
+    Value(_, node) {
+      if (node.anchor) anchors.add(node.anchor)
+    },
+    Alias(_, node) {
+      if (!anchors.has(node.source)) {
+        range = node.range ?? undefined
+        return visit.BREAK
+      }
+    },
+  })
+  return range
+}
 
 export function parseYaml(
   text: string
 ): { ok: true; value: unknown } | { ok: false; error: string } {
-  if (text.trim() === '') return { ok: true, value: undefined }
   try {
-    return { ok: true, value: parse(text) }
+    return { ok: true, value: text.trim() === '' ? undefined : parse(text) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Invalid YAML' }
   }
@@ -19,29 +60,319 @@ export function stringifyYaml(value: unknown): string {
   return value !== undefined ? stringify(value) : ''
 }
 
+const yamlIndent = '  '
+const indentGuides = ViewPlugin.define(
+  (view) => ({
+    decorations: buildIndentGuides(view),
+    update(update) {
+      if (update.docChanged || update.viewportChanged) {
+        this.decorations = buildIndentGuides(update.view)
+      }
+    },
+  }),
+  { decorations: (plugin) => plugin.decorations }
+)
+
+function buildIndentGuides(view: EditorView) {
+  const { doc } = view.state
+  const guides: Range<Decoration>[] = []
+  let lastLine = -1
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to; ) {
+      const line = doc.lineAt(pos)
+      pos = line.to + 1
+      if (line.from <= lastLine) continue
+      lastLine = line.from
+      let spaces = 0
+      while (line.text.charCodeAt(spaces) === 32) spaces++
+      const width = spaces - (spaces % yamlIndent.length)
+      if (width > 0) {
+        guides.push(
+          Decoration.line({
+            class: 'cm-yaml-indent-guides',
+            attributes: { style: `--yaml-indent-width: ${width}ch` },
+          }).range(line.from)
+        )
+      }
+    }
+  }
+  return Decoration.set(guides)
+}
+
+const errorLine = Decoration.line({ class: 'cm-yaml-error-line' })
+const highlightErrorLines = ViewPlugin.define(
+  (view) => ({
+    decorations: buildErrorLines(view.state),
+    update({ state, docChanged, transactions }) {
+      if (docChanged || transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)))) {
+        this.decorations = buildErrorLines(state)
+      }
+    },
+  }),
+  { decorations: (plugin) => plugin.decorations }
+)
+
+function buildErrorLines(state: EditorState) {
+  if (!diagnosticCount(state)) return Decoration.none
+  const marks: Range<Decoration>[] = []
+  forEachDiagnostic(state, (diagnostic, from) => {
+    if (diagnostic.severity === 'error') {
+      marks.push(errorLine.range(state.doc.lineAt(from).from))
+    }
+  })
+  return Decoration.set(marks, true)
+}
+
+const editorExtensions = [
+  yaml(),
+  lineNumbers(),
+  highlightActiveLine(),
+  EditorView.lineWrapping,
+  indentOnInput(),
+  indentUnit.of(yamlIndent),
+  indentGuides,
+  highlightErrorLines,
+  history(),
+  keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+  syntaxHighlighting(
+    HighlightStyle.define([
+      { tag: tags.propertyName, color: 'var(--color-primary)', fontWeight: '600' },
+      { tag: tags.string, color: 'var(--color-foreground)' },
+      { tag: tags.comment, color: 'var(--color-muted-foreground)', fontStyle: 'italic' },
+    ])
+  ),
+  EditorView.theme({
+    '&': { height: '100%' },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': { overflow: 'auto', fontFamily: 'inherit' },
+    '.cm-content': {
+      padding: '0.375rem 0',
+      caretColor: 'var(--color-foreground)',
+      '&::selection, & ::selection': {
+        backgroundColor: 'var(--color-primary)',
+        color: 'var(--color-primary-foreground)',
+      },
+    },
+    '.cm-line': { padding: '0 0.625rem' },
+    '.cm-yaml-indent-guides': {
+      backgroundImage: `repeating-linear-gradient(to right, color-mix(in oklch, var(--color-muted-foreground) 40%, transparent) 0 1px, transparent 1px ${yamlIndent.length}ch)`,
+      backgroundOrigin: 'content-box',
+      backgroundRepeat: 'no-repeat',
+      backgroundSize: 'var(--yaml-indent-width) 100%',
+    },
+    '.cm-gutters': {
+      backgroundColor: 'var(--color-muted)',
+      color: 'var(--color-muted-foreground)',
+      borderColor: 'var(--color-border)',
+    },
+    '.cm-activeLine': { backgroundColor: 'color-mix(in oklch, var(--color-muted) 50%, transparent)' },
+    '.cm-line.cm-yaml-error-line': {
+      backgroundColor: 'color-mix(in oklch, var(--color-destructive) 15%, transparent)',
+    },
+    '.cm-placeholder': { color: 'var(--color-muted-foreground)' },
+    '.cm-lintRange-error': {
+      backgroundImage: 'none',
+      textDecoration: 'underline wavy var(--color-destructive)',
+    },
+    '.cm-tooltip': {
+      backgroundColor: 'var(--color-popover)',
+      borderColor: 'var(--color-border)',
+      color: 'var(--color-popover-foreground)',
+    },
+  }),
+]
+
+const editorHostCls =
+  'w-full overflow-hidden rounded-md border border-input bg-background font-mono text-sm text-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring'
+const iconButtonCls =
+  'shrink-0 rounded-sm p-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+
 export function YamlField({
-  id,
+  label,
   value,
   onChange,
   error,
   placeholder = 'key: value',
 }: {
-  id?: string
+  label: string
   value: string
   onChange: (s: string) => void
   error?: string
   placeholder?: string
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const [lintError, setLintError] = useState<string>()
+  const labelId = useId()
+  const errorId = useId()
+  const keyboardHelpId = useId()
+  const validationMessage = error || lintError
+  const hasError = Boolean(validationMessage)
+  const inlineHost = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | null>(null)
+  const onChangeRef = useRef(onChange)
+  const lastValue = useRef(value)
+  const [{ configuration, extensions }] = useState(() => ({
+    configuration: new Compartment(),
+    extensions: [
+      editorExtensions,
+      EditorView.updateListener.of(({ docChanged, state }) => {
+        if (!docChanged) return
+        const text = state.doc.toString()
+        lastValue.current = text
+        onChangeRef.current(text)
+      }),
+      linter(
+        ({ state }) => {
+          const text = state.doc.toString()
+          let doc: Document | undefined
+          try {
+            doc = parseDocument(text, { logLevel: 'error' })
+            if (doc.errors.length) throw doc.errors[0]
+            doc.toJS()
+          } catch (cause) {
+            const message = cause instanceof Error ? cause.message.split('\n', 1)[0] : 'Invalid YAML'
+            setLintError(message)
+            let range: YAMLParseError['pos'] | YamlRange | undefined
+            if (cause instanceof YAMLParseError) {
+              range = cause.pos
+            } else if (
+              doc &&
+              cause instanceof ReferenceError &&
+              message.startsWith('Unresolved alias (')
+            ) {
+              range = unresolvedAliasRange(doc)
+            }
+            if (!range) return []
+
+            const [start, end] = range
+            // For a missing character at EOF, mark the preceding character if it is visible.
+            const from = Math.min(start, text.endsWith('\n') ? text.length : text.length - 1)
+            const to = Math.min(Math.max(end, from + 1), text.length)
+            return [{ from, to, severity: 'error', message }]
+          }
+          setLintError(undefined)
+          return []
+        },
+        { delay: 300 }
+      ),
+    ],
+  }))
+  const fieldExtensions = useMemo(
+    () => [
+      editorPlaceholder(placeholder),
+      EditorView.contentAttributes.of({
+        // CodeMirror's contenteditable is not a labelable native form control.
+        'aria-labelledby': labelId,
+        'aria-multiline': 'true',
+        'aria-describedby': hasError ? `${errorId} ${keyboardHelpId}` : keyboardHelpId,
+        ...(hasError ? { 'aria-invalid': 'true' } : {}),
+      }),
+    ],
+    [placeholder, labelId, hasError, errorId, keyboardHelpId]
+  )
+
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange
+  }, [onChange])
+
+  useLayoutEffect(() => {
+    const editor = view.current
+    // Controlled echoes leave the document, selection, and history untouched.
+    if (!editor || value !== lastValue.current) {
+      lastValue.current = value
+      const state = EditorState.create({
+        doc: value,
+        extensions: [extensions, configuration.of(fieldExtensions)],
+      })
+      if (editor) editor.setState(state)
+      else view.current = new EditorView({ state, parent: inlineHost.current! })
+    } else if (configuration.get(editor.state) !== fieldExtensions) {
+      editor.dispatch({ effects: configuration.reconfigure(fieldExtensions) })
+    }
+  }, [value, configuration, extensions, fieldExtensions])
+
+  useLayoutEffect(
+    () => () => {
+      view.current?.destroy()
+      view.current = null
+    },
+    []
+  )
+
+  const expandedHost = useCallback((host: HTMLDivElement | null) => {
+    if (!host) return
+    // The portal mounts separately; move the live view only once its host exists.
+    const editor = view.current!
+    host.append(editor.dom)
+    editor.requestMeasure()
+    return () => {
+      if (view.current === editor && inlineHost.current) {
+        inlineHost.current.append(editor.dom)
+        editor.requestMeasure()
+      }
+    }
+  }, [])
+
+  const maximize = `Maximize ${label}`
+  const restore = `Restore ${label}`
+  const feedback = (
+    <>
+      <p
+        id={errorId}
+        role="status"
+        className="mt-1 whitespace-pre-wrap text-xs text-destructive empty:sr-only"
+      >
+        {validationMessage}
+      </p>
+      <p id={keyboardHelpId} className="sr-only">
+        Toggle Tab navigation with Ctrl+M (Shift+Option+M on Mac).
+      </p>
+    </>
+  )
+
   return (
-    <div>
-      <textarea
-        id={id}
-        className={`${inputCls} h-32 font-mono`}
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
-    </div>
+    <Dialog.Root open={expanded} onOpenChange={setExpanded}>
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label
+            id={labelId}
+            className="text-xs font-medium text-muted-foreground"
+            onClick={() => view.current?.focus()}
+          >
+            {label}
+          </label>
+          <Dialog.Trigger asChild>
+            <button type="button" className={iconButtonCls} aria-label={maximize} title={maximize}>
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </Dialog.Trigger>
+        </div>
+        <div ref={inlineHost} className={`${editorHostCls} h-32`} />
+        {!expanded && feedback}
+      </div>
+
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-sm" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed inset-0 z-[60] flex flex-col gap-2 bg-background p-5 focus:outline-none"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault()
+            view.current?.focus()
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Dialog.Title className="text-lg font-semibold text-foreground">{label}</Dialog.Title>
+            <Dialog.Close asChild>
+              <button type="button" className={iconButtonCls} aria-label={restore} title={restore}>
+                <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </Dialog.Close>
+          </div>
+          <div ref={expandedHost} className={`${editorHostCls} min-h-0 flex-1`} />
+          {feedback}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
