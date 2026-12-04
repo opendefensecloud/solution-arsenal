@@ -116,6 +116,9 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Check the Job first: an old Job's pods mount the config Secret by name and would pick up a new one.
 	job := &batchv1.Job{}
 	jobErr := r.Get(ctx, r.renderJobKey(res, jobNS), job)
+	if jobErr != nil && !apierrors.IsNotFound(jobErr) {
+		return ctrlResult, fmt.Errorf("failed to get job: %w", jobErr)
+	}
 	if jobErr == nil && !metav1.IsControlledBy(job, res) {
 		return r.deleteLeftover(ctx, res, job)
 	}
@@ -159,8 +162,7 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Reconcile Job
-	err = jobErr
-	if err != nil && apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(jobErr) {
 		if res.Spec.TargetCredentialSecretRef != nil {
 			if err := verifyAgentCredential(ctx, r.Client, res); err != nil {
 				r.Recorder.Eventf(res, nil, corev1.EventTypeWarning, "InvalidTargetCredential", "CreateJob", "Refusing to render: %s", err)
@@ -174,8 +176,6 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 			return ctrlResult, fmt.Errorf("failed to create job: %w", err)
 		}
-	} else if err != nil {
-		return ctrlResult, fmt.Errorf("failed to get job: %w", err)
 	}
 
 	// Update Status
