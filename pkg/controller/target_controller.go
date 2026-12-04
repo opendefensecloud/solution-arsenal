@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	ociname "github.com/google/go-containerregistry/pkg/name"
@@ -66,12 +67,18 @@ const (
 	ReasonMissingDependencies         = "MissingDependencies"
 	ReasonPending                     = "Pending"
 	ReasonAllRendered                 = "AllRendered"
+	ReasonBindingsNotGranted          = "BindingsNotGranted"
 
 	// Reasons for ConditionTypeBootstrapReady.
 	ReasonFailed = "Failed"
 	ReasonReady  = "Ready"
 
 	defaultRequeueTime = 30 * time.Second
+
+	// defaultUnboundGracePeriod is how long a Target with PruneWhenUnbound must have
+	// no ReleaseBindings before its empty bootstrap is published. It covers bindings
+	// that are deleted and recreated, e.g. by a Profile re-apply.
+	defaultUnboundGracePeriod = 2 * time.Minute
 )
 
 var ErrReleaseNotRenderedYet = errors.New("release is not rendered yet")
@@ -132,6 +139,13 @@ type TargetReconciler struct {
 	// An empty URL disables that injection.
 	AgentAPIServerURL string
 	AgentAPIServerCA  []byte
+	// UnboundGracePeriod overrides defaultUnboundGracePeriod when set.
+	UnboundGracePeriod time.Duration
+
+	// unboundSince maps a Target's NamespacedName to when it was first seen without
+	// ReleaseBindings. In memory only: a restart restarts the grace period, which
+	// delays a prune but never brings it forward.
+	unboundSince sync.Map
 }
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets,verbs=get;list;watch;create;update;patch;delete
@@ -166,6 +180,8 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	target := &solarv1alpha1.Target{}
 	if err := r.Get(ctx, req.NamespacedName, target); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.unboundSince.Delete(req.NamespacedName)
+
 			return ctrl.Result{}, nil
 		}
 
@@ -351,6 +367,11 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	bindingList := &solarv1alpha1.ReleaseBindingList{}
 	bindingList.Items = bindings
 
+	if len(bindingList.Items) == 0 && target.Spec.PruneWhenUnbound {
+		return r.reconcileUnbound(ctx, target, ungranted, registry, signingKey)
+	}
+	r.unboundSince.Delete(req.NamespacedName)
+
 	if len(bindingList.Items) == 0 {
 		log.V(1).Info("No ReleaseBindings found for target")
 		if condErr := r.setCondition(ctx, target, ConditionTypeReleasesRendered, metav1.ConditionFalse, ReasonNoReleaseBindings,
@@ -364,6 +385,10 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 
 		if err := r.setResolvedBindings(ctx, target, nil); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		if err := r.retireBootstrapVersion(ctx, target); err != nil {
 			return ctrl.Result{}, err
 		}
 
@@ -646,12 +671,20 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, condErr
 	}
 
+	return r.reconcileBootstrap(ctx, target, releases, registry, signingKey)
+}
+
+// reconcileBootstrap renders and publishes the Target's bootstrap chart, which bundles
+// its releases. Without releases it renders an empty bootstrap.
+func (r *TargetReconciler) reconcileBootstrap(ctx context.Context, target *solarv1alpha1.Target, releases []releaseInfo, registry *solarv1alpha1.Registry, signingKey *corev1.Secret) (ctrl.Result, error) {
+	log := ctrl.LoggerFrom(ctx)
+
 	// Determine if a new bootstrap render is needed by checking whether the
 	// current bootstrapVersion's RenderTask still matches the desired release set.
 	bootstrapVersion := target.Status.BootstrapVersion
 	bootstrapRTName := targetRenderTaskName(target.Name, bootstrapVersion)
 	bootstrapRT := &solarv1alpha1.RenderTask{}
-	err = r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT)
+	err := r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT)
 
 	needsNewBootstrap := false
 
@@ -1090,29 +1123,101 @@ func (r *TargetReconciler) deleteOwnedRenderBindings(ctx context.Context, target
 // deleteReleaseBindings removes all ReleaseBindings that reference this target, in its own
 // namespace as well as cross-namespace ones. Cross-namespace bindings are deleted regardless
 // of a ReferenceGrant: without the Target they are obsolete either way.
-// Lists via APIReader because the cache may lag on concurrent binding creates, and a missed
-// binding would outlive the Target once its finalizer is removed.
+// A missed binding would outlive the Target once its finalizer is removed, so the list
+// is uncached.
 func (r *TargetReconciler) deleteReleaseBindings(ctx context.Context, target *solarv1alpha1.Target) error {
-	bindingList := &solarv1alpha1.ReleaseBindingList{}
-	if err := r.APIReader.List(ctx, bindingList); err != nil {
+	bindings, err := r.referencingReleaseBindings(ctx, target)
+	if err != nil {
 		return err
 	}
 
-	for i := range bindingList.Items {
-		rb := &bindingList.Items[i]
-		if rb.Spec.TargetRef.Name != target.Name {
-			continue
-		}
-		targetNs := cmp.Or(rb.Spec.TargetRef.Namespace, rb.Namespace)
-		if targetNs != target.Namespace || !rb.DeletionTimestamp.IsZero() {
-			continue
-		}
-
+	for i := range bindings {
+		rb := &bindings[i]
 		if err := r.Delete(ctx, rb); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 		r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Deleted", "Delete",
 			"Deleted ReleaseBinding %s/%s", rb.Namespace, rb.Name)
+	}
+
+	return nil
+}
+
+// referencingReleaseBindings returns every ReleaseBinding in any namespace that names
+// this Target and is not being deleted, granted or not. Lists via APIReader because
+// the cache may lag on concurrent binding creates.
+func (r *TargetReconciler) referencingReleaseBindings(ctx context.Context, target *solarv1alpha1.Target) ([]solarv1alpha1.ReleaseBinding, error) {
+	bindingList := &solarv1alpha1.ReleaseBindingList{}
+	if err := r.APIReader.List(ctx, bindingList); err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(bindingList.Items, func(rb solarv1alpha1.ReleaseBinding) bool {
+		return rb.Spec.TargetRef.Name != target.Name ||
+			cmp.Or(rb.Spec.TargetRef.Namespace, rb.Namespace) != target.Namespace ||
+			!rb.DeletionTimestamp.IsZero()
+	}), nil
+}
+
+// reconcileUnbound publishes an empty bootstrap for a Target with PruneWhenUnbound and no
+// ReleaseBindings, so the cluster removes its releases. Zero bindings can be a moment in a
+// delete and recreate, so it waits for the grace period and then confirms with an uncached
+// read that no binding names the Target. A binding that names it without being visible,
+// e.g. for lack of a ReferenceGrant, is a desired state that cannot be read, not an empty one.
+func (r *TargetReconciler) reconcileUnbound(ctx context.Context, target *solarv1alpha1.Target, ungranted []solarv1alpha1.ReleaseBinding, registry *solarv1alpha1.Registry, signingKey *corev1.Secret) (ctrl.Result, error) {
+	grace := cmp.Or(r.UnboundGracePeriod, defaultUnboundGracePeriod)
+	since, _ := r.unboundSince.LoadOrStore(client.ObjectKeyFromObject(target), time.Now())
+	if wait := grace - time.Since(since.(time.Time)); wait > 0 {
+		if condErr := r.setCondition(ctx, target, ConditionTypeReleasesRendered, metav1.ConditionFalse, ReasonNoReleaseBindings,
+			fmt.Sprintf("No ReleaseBindings found for this target, publishing an empty bootstrap unless one is added within %s", grace)); condErr != nil {
+			return ctrl.Result{}, condErr
+		}
+
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
+
+	referencing, err := r.referencingReleaseBindings(ctx, target)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to confirm that no ReleaseBinding references the target: %w", err)
+	}
+	if len(referencing) > 0 || len(ungranted) > 0 {
+		if condErr := r.setCondition(ctx, target, ConditionTypeReleasesRendered, metav1.ConditionFalse, ReasonBindingsNotGranted,
+			withHint("ReleaseBindings reference this target but none is visible to it, not publishing an empty bootstrap",
+				ungrantedBindingsHint(ungranted))); condErr != nil {
+			return ctrl.Result{}, condErr
+		}
+
+		return ctrl.Result{RequeueAfter: defaultRequeueTime}, nil
+	}
+
+	ctrl.LoggerFrom(ctx).V(1).Info("No ReleaseBindings for target, rendering an empty bootstrap")
+	if condErr := r.setCondition(ctx, target, ConditionTypeReleasesResolved, metav1.ConditionTrue, ReasonNoReleaseBindings,
+		"No ReleaseBindings for this target, nothing to resolve"); condErr != nil {
+		return ctrl.Result{}, condErr
+	}
+	if condErr := r.setCondition(ctx, target, ConditionTypeReleasesRendered, metav1.ConditionTrue, ReasonNoReleaseBindings,
+		"No ReleaseBindings for this target, rendering an empty bootstrap"); condErr != nil {
+		return ctrl.Result{}, condErr
+	}
+	if err := r.setResolvedBindings(ctx, target, nil); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	return r.reconcileBootstrap(ctx, target, nil, registry, signingKey)
+}
+
+// retireBootstrapVersion moves status.bootstrapVersion past the current bootstrap before
+// its RenderTask is deleted. GC then removes the version's tag, and rendering it again
+// would push different content under a tag that was already published.
+func (r *TargetReconciler) retireBootstrapVersion(ctx context.Context, target *solarv1alpha1.Target) error {
+	key := client.ObjectKey{Name: targetRenderTaskName(target.Name, target.Status.BootstrapVersion), Namespace: target.Namespace}
+	if err := r.APIReader.Get(ctx, key, &solarv1alpha1.RenderTask{}); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+
+	target.Status.BootstrapVersion++
+	if err := r.Status().Update(ctx, target); err != nil {
+		return fmt.Errorf("failed to update Target bootstrapVersion: %w", err)
 	}
 
 	return nil

@@ -85,7 +85,7 @@ Each release is keyed in the bootstrap input by its **`uniqueName`** — the sam
 
 ### Bootstrap Versioning
 
-The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes.
+The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes. It is also incremented when the last ReleaseBinding is removed, so a version is never rendered twice (see [Removing the last ReleaseBinding](./target_controller.md#removing-the-last-releasebinding)).
 
 ## HelmRelease Hierarchy
 

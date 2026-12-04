@@ -25,6 +25,13 @@ type TargetSpec struct {
 	// Signing configures cosign signing of the rendered desired state for this target.
 	// +optional
 	Signing *TargetSigning `json:"signing,omitempty"`
+	// PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has
+	// referenced this Target for a grace period, so the cluster removes its
+	// releases. When false, removing the last ReleaseBinding leaves the releases
+	// running on the cluster. Defaults to false, so an upgrade does not prune
+	// Targets that have no ReleaseBindings but still run workloads.
+	// +optional
+	PruneWhenUnbound bool `json:"pruneWhenUnbound,omitempty"`
 }
 
 // TargetSigning references the key used to sign rendered desired state and
