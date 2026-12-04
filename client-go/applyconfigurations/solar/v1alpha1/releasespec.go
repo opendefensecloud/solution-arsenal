@@ -29,9 +29,12 @@ type ReleaseSpecApplyConfiguration struct {
 	// If not set, it defaults to the sanitized component name of the referenced
 	// ComponentVersion. Immutable once set.
 	UniqueName *string `json:"uniqueName,omitempty"`
-	// AntiAffinity defines exclusion rules. If another Release matching this
-	// label selector is already bound to the same Target, this Release should
-	// not be deployed there (or a conflict condition should be raised).
+	// AntiAffinity excludes this Release from a Target that also gets a Release
+	// whose labels match the selector. The rule works in both directions: of
+	// two conflicting Releases the one with the higher Priority is deployed,
+	// and the other is filtered, which shows in the Target's status.
+	// An empty selector is rejected; leave the field out for no exclusion.
+	// Two Releases of the same component are handled by UniqueName instead.
 	AntiAffinity *v1.LabelSelectorApplyConfiguration `json:"antiAffinity,omitempty"`
 	// Values contains deployment-specific values or configuration for the release.
 	// These values override defaults from the component version and are used during deployment.
