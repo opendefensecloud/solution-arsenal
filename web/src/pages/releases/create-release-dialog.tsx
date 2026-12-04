@@ -11,6 +11,7 @@ import { inputCls, btnPrimary, btnGhost } from '@/components/ui/controls'
 import { NamespacePickerField } from '@/components/namespace-picker-field'
 import { Field, ReleaseFormFields } from './release-form-fields'
 import {
+  clearEditedYamlErrors,
   emptyReleaseForm,
   parseReleaseForm,
   type ReleaseForm,
@@ -123,7 +124,10 @@ export function CreateReleaseDialog({
       <ReleaseFormFields
         namespace={ns}
         form={form}
-        onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+        onChange={(patch) => {
+          setForm((f) => ({ ...f, ...patch }))
+          setErrors((current) => clearEditedYamlErrors(current, patch))
+        }}
         errors={errors}
       />
     </Dialog>
