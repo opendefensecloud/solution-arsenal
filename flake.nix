@@ -34,6 +34,9 @@
             pnpm
           ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ];
 
+          # Use nixpkgs' pnpm instead of letting it download a host binary.
+          env.pnpm_config_pm_on_fail = "ignore";
+
           env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD =
             pkgs.lib.optionalString pkgs.stdenv.isLinux "1";
           env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH =
