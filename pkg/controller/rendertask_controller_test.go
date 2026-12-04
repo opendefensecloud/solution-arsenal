@@ -531,6 +531,19 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			recreated := validRenderTask(key.Name, ns)
 			Expect(k8sClient.Create(ctx, recreated)).To(Succeed())
 
+			// The old Job goes first, its pods mount the config Secret by name.
+			Eventually(func(g Gomega) {
+				j := &batchv1.Job{}
+				g.Expect(k8sClient.Get(ctx, childKey, j)).To(Succeed())
+				g.Expect(j.DeletionTimestamp).NotTo(BeNil())
+			}, eventuallyTimeout).Should(Succeed())
+			Consistently(func(g Gomega) {
+				s := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, childKey, s)).To(Succeed())
+				g.Expect(s.UID).To(Equal(oldSecret.UID))
+				g.Expect(s.DeletionTimestamp).To(BeNil())
+			}, 2*time.Second).Should(Succeed())
+
 			newJob := &batchv1.Job{}
 			Eventually(func(g Gomega) {
 				childMeta := metav1.ObjectMeta{Name: childKey.Name, Namespace: childKey.Namespace}

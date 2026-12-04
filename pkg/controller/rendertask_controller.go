@@ -113,6 +113,13 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Determine the namespace for Jobs/Secrets — use the RenderTask's namespace
 	jobNS := r.taskNamespace(res)
 
+	// Check the Job first: an old Job's pods mount the config Secret by name and would pick up a new one.
+	job := &batchv1.Job{}
+	jobErr := r.Get(ctx, r.renderJobKey(res, jobNS), job)
+	if jobErr == nil && !metav1.IsControlledBy(job, res) {
+		return r.deleteLeftover(ctx, res, job)
+	}
+
 	// Reconcile Config Secret
 	configSecret := &corev1.Secret{}
 	err := r.Get(ctx, r.configSecretKey(res, jobNS), configSecret)
@@ -152,11 +159,7 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Reconcile Job
-	job := &batchv1.Job{}
-	err = r.Get(ctx, r.renderJobKey(res, jobNS), job)
-	if err == nil && !metav1.IsControlledBy(job, res) {
-		return r.deleteLeftover(ctx, res, job)
-	}
+	err = jobErr
 	if err != nil && apierrors.IsNotFound(err) {
 		if res.Spec.TargetCredentialSecretRef != nil {
 			if err := verifyAgentCredential(ctx, r.Client, res); err != nil {
