@@ -244,6 +244,8 @@ verify_dedup() {
 # Releases, renders and bootstraps ocm-demo from the destination catalog.
 # demo-app.sh pins its own kubectl context, so this is single-cluster only.
 verify_dest_deploy() {
+    [[ "${DEST_CONTEXT}" == "kind-${KIND_CLUSTER}" ]] \
+        || fail "deploying from the destination needs DEST_CONTEXT=kind-${KIND_CLUSTER}, got ${DEST_CONTEXT}"
     info "DEPLOYING FROM THE DESTINATION CATALOG (${DEST_NS}):"
     kubectl_dest apply -n "${DEST_NS}" -f "${REPO_ROOT}/test/fixtures/e2e/zot-deploy-auth.yaml"
 
