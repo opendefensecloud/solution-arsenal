@@ -916,6 +916,51 @@ var _ = Describe("TargetController", Ordered, func() {
 				client.ObjectKey{Name: targetRenderTaskName("test-retire", 0), Namespace: ns.Name}, &solarv1alpha1.RenderTask{}))).To(BeTrue(),
 				"the retired bootstrap version must not be rendered again")
 		})
+
+		It("should publish an empty bootstrap once a PruneWhenUnbound Target stays unbound for the grace period", func() {
+			target := newTarget("test-prune")
+			target.Spec.PruneWhenUnbound = true
+			binding := bindAndRender(target, "rb-prune", "rel-prune")
+
+			deletedAt := time.Now()
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+
+			rt := &solarv1alpha1.RenderTask{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune", 1), Namespace: ns.Name}, rt)
+			}, eventuallyTimeout).Should(Succeed(), "an empty bootstrap should be rendered as the next version")
+			Expect(rt.CreationTimestamp.Time).To(BeTemporally(">=", deletedAt.Add(targetReconciler.UnboundGracePeriod).Truncate(time.Second)),
+				"the empty bootstrap must wait for the grace period")
+			Expect(rt.Spec.RendererConfig.BootstrapConfig.Input.Releases).To(BeEmpty())
+
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				cond := apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeReleasesRendered)
+				g.Expect(cond).NotTo(BeNil())
+				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+				g.Expect(cond.Reason).To(Equal(ReasonNoReleaseBindings))
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
+		It("should not publish an empty bootstrap when the binding is recreated within the grace period", func() {
+			target := newTarget("test-prune-rebind")
+			target.Spec.PruneWhenUnbound = true
+			binding := bindAndRender(target, "rb-prune-rebind", "rel-prune-rebind")
+
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("rb-prune-rebind-again", "test-prune-rebind", "rel-prune-rebind"))).To(Succeed())
+
+			Consistently(func(g Gomega) {
+				rt := &solarv1alpha1.RenderTask{}
+				err := k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune-rebind", 1), Namespace: ns.Name}, rt)
+				if apierrors.IsNotFound(err) {
+					return
+				}
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(rt.Spec.RendererConfig.BootstrapConfig.Input.Releases).NotTo(BeEmpty())
+			}, 2*targetReconciler.UnboundGracePeriod).Should(Succeed())
+		})
 	})
 
 	Context("release resolver", Label("resolver"), func() {
@@ -1666,6 +1711,45 @@ var _ = Describe("TargetController cross-namespace ReleaseBinding", Ordered, fun
 				g.Expect(cond.Message).To(ContainSubstring(hint), typ)
 			}
 		}, eventuallyTimeout).Should(Succeed(), "expected the ungranted binding's namespace in the Target's messages")
+	})
+
+	It("should not publish an empty bootstrap while an ungranted ReleaseBinding names a PruneWhenUnbound Target", func() {
+		registry := &solarv1alpha1.Registry{
+			Name: "xns-prune-registry", Namespace: ns.Name,
+			Spec: solarv1alpha1.RegistrySpec{
+				Hostname:       "registry.example.com",
+				SolarSecretRef: &corev1.LocalObjectReference{Name: "registry-credentials"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, registry)).To(Succeed())
+
+		target := &solarv1alpha1.Target{
+			Name: "xns-prune-target", Namespace: ns.Name,
+			Spec: solarv1alpha1.TargetSpec{
+				RenderRegistryRef: solarv1alpha1.ObjectReference{Name: "xns-prune-registry"},
+				Userdata:          runtime.RawExtension{Raw: []byte(`{}`)},
+				PruneWhenUnbound:  true,
+			},
+		}
+		Expect(k8sClient.Create(ctx, target)).To(Succeed())
+
+		// No ReferenceGrant: the binding names the Target but is not visible to it.
+		binding := newCrossNsBinding("xns-prune-binding", "xns-prune-target", "xns-prune-release", ns.Name)
+		Expect(k8sClient.Create(ctx, binding)).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			t := &solarv1alpha1.Target{}
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+			cond := apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeReleasesRendered)
+			g.Expect(cond).NotTo(BeNil())
+			g.Expect(cond.Reason).To(Equal(ReasonBindingsNotGranted))
+			g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		}, eventuallyTimeout).Should(Succeed())
+
+		Consistently(func() bool {
+			err := k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("xns-prune-target", 0), Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
+			return apierrors.IsNotFound(err)
+		}, 2*time.Second).Should(BeTrue(), "an ungranted binding must not let the Target publish an empty bootstrap")
 	})
 
 	It("should name ungranted cross-namespace ReleaseBindings in ReleasesResolved next to granted ones", func() {

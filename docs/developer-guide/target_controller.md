@@ -80,8 +80,11 @@ stateDiagram-v2
 | `ReleasesResolved`   | `True`  | `NoConflicts`                | All bound releases accepted; no deduplication or anti-affinity needed |
 | `ReleasesResolved`   | `True`  | `Resolved`                   | Some releases were filtered; message lists filtered bindings         |
 | `ReleasesResolved`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target                            |
+| `ReleasesResolved`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, nothing to resolve |
 | `ReleasesRendered`   | `True`  | `AllRendered`                | All release RenderTasks completed successfully                       |
+| `ReleasesRendered`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, empty bootstrap rendered |
 | `ReleasesRendered`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target; the UI shows it as Idle   |
+| `ReleasesRendered`   | `False` | `BindingsNotGranted`         | `pruneWhenUnbound` Target: bindings name it but none is visible, no empty bootstrap |
 | `ReleasesRendered`   | `False` | `AllReleaseBindingsFiltered` | All ReleaseBindings were filtered by the resolver                   |
 | `ReleasesRendered`   | `False` | `Pending`                    | Waiting for release RenderTasks to complete                         |
 | `ReleasesRendered`   | `False` | `MissingDependencies`        | One or more Releases or ComponentVersions not found                 |
@@ -95,6 +98,22 @@ When ReleaseBindings in other namespaces point at the Target but no ReferenceGra
 themselves report `Granted=False` (see the [ReleaseBinding controller](./releasebinding_controller.md)).
 
 `SigningKeyResolved` is only set on a Target with `spec.signing`. A False `SigningKeyResolved` stops reconciliation like the registry conditions do: no RenderTask is created, and cleanup of removed bindings waits until the key is fixed. The controller does not decrypt the key. A wrong `cosign.password` shows as `ReleasesRendered` `ReleaseFailed`, with the reason in the render Job's log. Fixing the password re-renders under a new RenderTask.
+
+## Removing the last ReleaseBinding
+
+By default the controller deletes the Target's RenderTasks and RenderBindings once no ReleaseBinding is left. GC
+then removes the charts from the registry, but no new bootstrap is published, so Flux keeps the releases running
+on the cluster. Before deleting the bootstrap RenderTask, the controller moves `status.bootstrapVersion` to the
+next version. A later bind renders that new version instead of pushing other content under a tag that was
+already published.
+
+With `spec.pruneWhenUnbound: true` the controller publishes an empty bootstrap instead, and Flux removes the
+releases. Zero bindings can be a moment in a delete and recreate, e.g. a Profile re-apply, so it waits until
+the Target stayed unbound for a grace period (2 minutes) and then confirms with an uncached list that no
+ReleaseBinding names the Target. A binding that names the Target without being visible to it, e.g. for lack
+of a ReferenceGrant, blocks the empty bootstrap with `BindingsNotGranted`. The grace period is tracked in memory,
+a controller restart starts it again. The field is off by default, so an upgrade does not prune Targets that
+have no ReleaseBindings but still run workloads.
 
 On a signed Target, `spec.signing.targetPublicKeySecretName` is part of the bootstrap input. The bootstrap chart renders `spec.verify` with that Secret on every per-release OCIRepository, so Flux verifies the signed release charts.
 

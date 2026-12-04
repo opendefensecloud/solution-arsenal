@@ -129,6 +129,8 @@ var _ = BeforeSuite(func() {
 
 		AgentAPIServerURL: "https://solar.example:6443",
 		AgentAPIServerCA:  []byte("TEST-CA"),
+
+		UnboundGracePeriod: 2 * time.Second,
 	}
 	Expect(targetReconciler.SetupWithManager(mgr)).To(Succeed())
 
