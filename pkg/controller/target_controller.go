@@ -367,6 +367,10 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, err
 		}
 
+		if err := r.retireBootstrapVersion(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
+
 		// Clean up any stale RenderTasks and RenderBindings left from prior reconciles.
 		if err := r.deleteStaleRenderTasks(ctx, target, map[string]struct{}{}); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to clean up stale RenderTasks after all bindings removed: %w", err)
@@ -1113,6 +1117,23 @@ func (r *TargetReconciler) deleteReleaseBindings(ctx context.Context, target *so
 		}
 		r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Deleted", "Delete",
 			"Deleted ReleaseBinding %s/%s", rb.Namespace, rb.Name)
+	}
+
+	return nil
+}
+
+// retireBootstrapVersion moves status.bootstrapVersion past the current bootstrap before
+// its RenderTask is deleted. GC then removes the version's tag, and rendering it again
+// would push different content under a tag that was already published.
+func (r *TargetReconciler) retireBootstrapVersion(ctx context.Context, target *solarv1alpha1.Target) error {
+	key := client.ObjectKey{Name: targetRenderTaskName(target.Name, target.Status.BootstrapVersion), Namespace: target.Namespace}
+	if err := r.APIReader.Get(ctx, key, &solarv1alpha1.RenderTask{}); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+
+	target.Status.BootstrapVersion++
+	if err := r.Status().Update(ctx, target); err != nil {
+		return fmt.Errorf("failed to update Target bootstrapVersion: %w", err)
 	}
 
 	return nil

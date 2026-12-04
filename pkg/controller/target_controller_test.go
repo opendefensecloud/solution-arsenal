@@ -860,6 +860,62 @@ var _ = Describe("TargetController", Ordered, func() {
 			// The release RenderTask for the remaining release must still exist.
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: relRT1Name, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})).To(Succeed())
 		})
+
+		// bindAndRender binds one release to a new Target and lets its first bootstrap succeed.
+		bindAndRender := func(target *solarv1alpha1.Target, bindingName, releaseName string) *solarv1alpha1.ReleaseBinding {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+			rel := newRelease(releaseName)
+			rel.Spec.UniqueName = releaseName + "-component"
+			ExpectWithOffset(1, k8sClient.Create(ctx, rel)).To(Succeed())
+			ExpectWithOffset(1, k8sClient.Create(ctx, target)).To(Succeed())
+			binding := newReleaseBinding(bindingName, target.Name, releaseName)
+			ExpectWithOffset(1, k8sClient.Create(ctx, binding)).To(Succeed())
+
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, releaseName, target.Name, 1),
+				"oci://registry.example.com/"+ns.Name+"/release-"+releaseName+":v0.0.0")
+			markRenderTaskSucceeded(targetRenderTaskName(target.Name, 0),
+				"oci://registry.example.com/"+ns.Name+"/bootstrap-"+target.Name+":v0.0.0")
+			EventuallyWithOffset(1, func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeBootstrapReady)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			return binding
+		}
+
+		It("should not reuse the bootstrap version after the last ReleaseBinding is removed", func() {
+			target := newTarget("test-retire")
+			binding := bindAndRender(target, "rb-retire", "rel-retire")
+
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			relRTName := releaseRenderTaskName(ns.Name, "rel-retire", "test-retire", 1)
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(1)))
+				for _, name := range []string{targetRenderTaskName("test-retire", 0), relRTName} {
+					err := k8sClient.Get(ctx, client.ObjectKey{Name: name, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), name)
+				}
+			}, eventuallyTimeout).Should(Succeed())
+
+			// Another release, so the rebind does not wait for the first release's
+			// RenderArtifact, which envtest never finishes garbage collecting.
+			rel2 := newRelease("rel-retire-2")
+			rel2.Spec.UniqueName = "rel-retire-2-component"
+			Expect(k8sClient.Create(ctx, rel2)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("rb-retire-2", "test-retire", "rel-retire-2"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-retire-2", "test-retire", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-retire-2:v0.0.0")
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-retire", 1), Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
+			}, eventuallyTimeout).Should(Succeed(), "rebinding should render the next bootstrap version")
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx,
+				client.ObjectKey{Name: targetRenderTaskName("test-retire", 0), Namespace: ns.Name}, &solarv1alpha1.RenderTask{}))).To(BeTrue(),
+				"the retired bootstrap version must not be rendered again")
+		})
 	})
 
 	Context("release resolver", Label("resolver"), func() {
