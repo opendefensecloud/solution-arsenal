@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3840,7 +3840,13 @@ instance. The pipeline is defined by the <code>solar-catalog-transfer</code>
 </code></pre></div>
 <ul>
 <li>ARC and Argo Workflows installed (see <a href="https://arc.opendefense.cloud/latest/getting-started/">ARC Quickstart</a>).</li>
-<li>ARC configured to support OCM scanning (e.g. <a href="https://github.com/opendefensecloud/artifact-conduit/tree/main/examples/ocm" title="ARC ocm example">arc-ocm-example</a>).</li>
+<li>ARC configured to support OCM scanning (e.g. <a href="https://github.com/opendefensecloud/artifact-conduit/tree/main/examples/ocm" title="ARC ocm example">arc-ocm-example</a>). The
+  <code>ocm-transfer-pipeline</code> must run the OCM v2 CLI (the <code>ocm2-tools</code> image).
+  Templates that still use <code>ocm-tools</code> run the v1 CLI and do not work with
+  SOLAR's v2 packages.</li>
+<li>Source packages pushed to the source registry through the same address
+  that ARC uses to reach it. An OCM v2 package records the address its images and charts were pushed
+  through, and the pipeline pulls them from exactly that address.</li>
 <li>RBAC setup to allow ARC to access the source cluster, as described in <a href="#access-setup">Access setup</a>.</li>
 </ul>
 <h2 id="access-setup">Access setup<a class="headerlink" href="#access-setup" title="Permanent link">¶</a></h2>
@@ -4150,6 +4156,10 @@ namespace to match before applying, and verify with:</p>
 <li>Wrong source/destination registry credentials</li>
 <li>The registry unreachable from the ARC environment</li>
 <li>The image scan gate failing the run.</li>
+<li><code>inspect-components</code> failing with <code>failed to resolve reference</code> and a host
+  such as <code>localhost</code>: the package was pushed through an address the ARC
+  environment cannot reach, for example a port-forward. Push it again through
+  the registry address ARC uses.</li>
 </ul>
 <p>Describe the workflow and inspect the logs of the created scan / transfer
 workflows.</p>
