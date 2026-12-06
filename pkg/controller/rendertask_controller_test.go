@@ -531,6 +531,25 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 				g.Expect(metav1.IsControlledBy(secret, task)).To(BeTrue())
 			}, eventuallyTimeout).Should(Succeed())
 		})
+
+		It("keeps a Secret of the same name that no RenderTask owns", func() {
+			foreign := &corev1.Secret{
+				Name: "render-test-task-foreign", Namespace: ns.Name,
+				StringData: map[string]string{"owner": "someone else"},
+			}
+			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+
+			task := validRenderTask("test-task-foreign", ns)
+			Expect(k8sClient.Create(ctx, task)).To(Succeed())
+
+			key := client.ObjectKeyFromObject(foreign)
+			Consistently(func(g Gomega) {
+				secret := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+				g.Expect(secret.UID).To(Equal(foreign.UID))
+				g.Expect(k8sClient.Get(ctx, key, &batchv1.Job{})).To(Satisfy(apierrors.IsNotFound))
+			}, 3*time.Second).Should(Succeed())
+		})
 	})
 
 	Describe("RenderTask status references", func() {

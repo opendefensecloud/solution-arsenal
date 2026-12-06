@@ -14,12 +14,17 @@ key. Flux on the target cluster verifies them with the public key.
 
 1. Create a keypair with `cosign generate-key-pair`.
 2. On the SolAr cluster, in the Target's namespace, create a Secret with the
-   private key in `cosign.key` and its password in `cosign.password`:
+   private key in `cosign.key`, its password in `cosign.password` and the
+   public key in `cosign.pub`. SolAr identifies the key by its public half:
 
     ```sh
     kubectl create secret generic my-target-signing -n <namespace> \
-      --from-file=cosign.key=cosign.key --from-literal=cosign.password=<password>
+      --from-file=cosign.key=cosign.key --from-literal=cosign.password=<password> \
+      --from-file=cosign.pub=cosign.pub
     ```
+
+    `cosign generate-key-pair k8s://<namespace>/my-target-signing` creates
+    such a Secret directly.
 
 3. On the target cluster, in the namespace the bootstrap chart is installed
    into (where it creates the release OCIRepositories), create a Secret with

@@ -212,8 +212,13 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 // the same name left behind, and requeues until it is gone. The Target
 // controller recreates tasks under their old name, after spec drift or to
 // retry a failed render, and the new task must not read the old task's Job
-// status or config.
+// status or config. An object that no RenderTask of this name controls is a
+// name collision and is left alone.
 func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1alpha1.RenderTask, obj client.Object) (ctrl.Result, error) {
+	owner := metav1.GetControllerOf(obj)
+	if owner == nil || owner.APIVersion != solarv1alpha1.SchemeGroupVersion.String() || owner.Kind != "RenderTask" || owner.Name != res.Name {
+		return ctrl.Result{}, fmt.Errorf("%s already exists and is not owned by a RenderTask named %s", obj.GetName(), res.Name)
+	}
 	if err := r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to delete %s left by an earlier RenderTask: %w", obj.GetName(), err)
 	}

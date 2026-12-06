@@ -2534,12 +2534,17 @@ var _ = Describe("solar", Ordered, func() {
 				]`, verifyFlux, repository, publicKeySecret))
 				applyPatched("bootstrap-helmrelease.yaml", fmt.Sprintf(`[
 					{"op": "replace", "path": "/metadata/name", "value": %q},
-					{"op": "replace", "path": "/spec/chartRef/name", "value": %q}
+					{"op": "replace", "path": "/spec/chartRef/name", "value": %q},
+					{"op": "add", "path": "/spec/install/disableWait", "value": true},
+					{"op": "add", "path": "/spec/upgrade/disableWait", "value": true}
 				]`, verifyFlux, verifyFlux))
 
 				Eventually(func() bool {
 					return getStatusCondition(testns, "ocirepositories.source.toolkit.fluxcd.io/"+verifyFlux, "SourceVerified")
 				}).Should(BeTrue())
+				Eventually(func() bool {
+					return getStatusCondition(testns, "helmreleases.helm.toolkit.fluxcd.io/"+verifyFlux, "Ready")
+				}, "5m").Should(BeTrue())
 
 				expectInnerSource("True")
 			})
@@ -2604,7 +2609,12 @@ var _ = Describe("solar", Ordered, func() {
 					output, err := run(exec.Command(kubectlBinary, "get", "target", signTarget1, "-n", testns,
 						"-o", "jsonpath={.status.bootstrapVersion}"))
 					g.Expect(err).NotTo(HaveOccurred())
-					v, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+					// The first bootstrap is version 0, which omitempty leaves out.
+					output = strings.TrimSpace(output)
+					if output == "" {
+						return 0
+					}
+					v, err := strconv.ParseInt(output, 10, 64)
 					g.Expect(err).NotTo(HaveOccurred())
 
 					return v
