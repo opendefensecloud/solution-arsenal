@@ -97,7 +97,7 @@ func (rs *APIWriter) ensureComponentVersion(ctx context.Context, src componentSo
 	for i := range comp.Resources {
 		res := comp.Resources[i]
 
-		ref, reanchored, err := ocmv2.ResolveOCIReference(res, src.BaseURL())
+		ref, err := ocmv2.ResolveOCIReference(res, src.BaseURL())
 		if err != nil {
 			if ocmv2.IsNoOCIReference(err) {
 				accessType := "<none>"
@@ -112,7 +112,8 @@ func (rs *APIWriter) ensureComponentVersion(ctx context.Context, src componentSo
 			return fmt.Errorf("failed to resolve OCI reference for resource %s: %w", res.Name, err)
 		}
 
-		resources[res.Name] = rs.newResourceAccess(ref, reanchored && src.Insecure())
+		insecure := src.Insecure() && strings.TrimSuffix(ref.Host, ":443") == strings.TrimSuffix(src.Host, ":443")
+		resources[res.Name] = rs.newResourceAccess(ref, insecure)
 	}
 
 	// Attach Helm metadata to the discovered chart resource
