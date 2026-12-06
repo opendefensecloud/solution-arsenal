@@ -66,17 +66,21 @@ var _ = Describe("TargetController signing key", func() {
 		plainRelease = newRel("plain", nil)
 	})
 
-	newKey := func() []byte {
+	newKey := func() *cosign.KeysBytes {
 		kb, err := cosign.GenerateKeyPair(func(bool) ([]byte, error) { return []byte(testKeyPassword), nil })
 		Expect(err).NotTo(HaveOccurred())
 
-		return kb.PrivateBytes
+		return kb
 	}
 
-	createKeySecret := func(name string, key []byte, password string) *corev1.Secret {
+	createKeySecret := func(name string, key *cosign.KeysBytes, password string) *corev1.Secret {
 		s := &corev1.Secret{
 			Name: name, Namespace: ns.Name,
-			Data: map[string][]byte{signingKeyField: key, signingPasswordField: []byte(password)},
+			Data: map[string][]byte{
+				signingKeyField:       key.PrivateBytes,
+				signingPasswordField:  []byte(password),
+				signingPublicKeyField: key.PublicBytes,
+			},
 		}
 		Expect(k8sClient.Create(ctx, s)).To(Succeed())
 
@@ -157,9 +161,28 @@ var _ = Describe("TargetController signing key", func() {
 		return owned
 	}
 
+	// keyID is the key ID of the key Secret s.
+	keyID := func(s *corev1.Secret) string {
+		GinkgoHelper()
+
+		id, err := validateSigningKey(s)
+		Expect(err).NotTo(HaveOccurred())
+
+		return id
+	}
+
+	// keyTag is how the key Secret s shows in chart tags and task names.
+	keyTag := func(s *corev1.Secret) string {
+		GinkgoHelper()
+
+		return keyID(s)[:signingKeyTagLen]
+	}
+
 	// signedName is what releaseRenderTaskName gets as its target argument for a signed Target.
 	signedName := func(target string, key *corev1.Secret) string {
-		return target + "@" + signingKeyTag(key)
+		GinkgoHelper()
+
+		return target + "@" + keyTag(key)
 	}
 
 	// getRT reads a release RenderTask from inside an Eventually(func(g Gomega)).
@@ -227,13 +250,21 @@ var _ = Describe("TargetController signing key", func() {
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
-	It("creates a new task when the password is fixed", func() {
+	It("re-renders a failed task under the same name once the password is fixed", func() {
 		s := createKeySecret("fix-pw-key", newKey(), "wrong-password")
 		createTarget("tc-fix-pw", "fix-pw-key", plainRelease)
+		name := signedName("tc-fix-pw", s)
 		var old *solarv1alpha1.RenderTask
 		Eventually(func(g Gomega) {
-			old = getRT(g, signedName("tc-fix-pw", s), plainRelease)
+			old = getRT(g, name, plainRelease)
+			g.Expect(old.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
 		}, eventuallyTimeout).Should(Succeed())
+		markTask(name, plainRelease, ConditionTypeJobFailed, ReasonJobFailed)
+
+		// The failed task stays failed while the Secret is unchanged.
+		Consistently(func(g Gomega) {
+			g.Expect(getRT(g, name, plainRelease).UID).To(Equal(old.UID))
+		}, consistentlyDuration).Should(Succeed())
 
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
@@ -241,15 +272,45 @@ var _ = Describe("TargetController signing key", func() {
 			g.Expect(k8sClient.Update(ctx, s)).To(Succeed())
 		}, eventuallyTimeout).Should(Succeed())
 
+		// The key ID covers only the public key, so name and tag stay.
 		Eventually(func(g Gomega) {
-			rt := getRT(g, signedName("tc-fix-pw", s), plainRelease)
-			g.Expect(rt.Name).NotTo(Equal(old.Name))
-			g.Expect(rt.Spec.Tag).NotTo(Equal(old.Spec.Tag))
+			rt := getRT(g, name, plainRelease)
+			g.Expect(rt.UID).NotTo(Equal(old.UID))
+			g.Expect(rt.Spec.Tag).To(Equal(old.Spec.Tag))
+			g.Expect(rt.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
+			g.Expect(apimeta.IsStatusConditionTrue(rt.Status.Conditions, ConditionTypeJobFailed)).To(BeFalse())
+		}, eventuallyTimeout).Should(Succeed())
+	})
+
+	It("re-renders a failed bootstrap under a new version once the key Secret changes", func() {
+		s := createKeySecret("fix-boot-key", newKey(), testKeyPassword)
+		createTarget("tc-fix-boot", "fix-boot-key", plainRelease)
+		markTask(signedName("tc-fix-boot", s), plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
+		Eventually(func(g Gomega) {
+			bootstrap := getBootstrapRT(g, "tc-fix-boot", 0)
+			apimeta.SetStatusCondition(&bootstrap.Status.Conditions, metav1.Condition{
+				Type: ConditionTypeJobFailed, Status: metav1.ConditionTrue, Reason: ReasonJobFailed,
+			})
+			g.Expect(k8sClient.Status().Update(ctx, bootstrap)).To(Succeed())
+		}, eventuallyTimeout).Should(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(ownedTasks(g, "tc-fix-boot")).To(HaveLen(2))
+		}, consistentlyDuration).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
+			s.Labels = map[string]string{"test/edited": "true"}
+			g.Expect(k8sClient.Update(ctx, s)).To(Succeed())
+		}, eventuallyTimeout).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(getBootstrapRT(g, "tc-fix-boot", 1).Annotations).
+				To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
 	It("reports an invalid key and recovers once fixed", func() {
-		s := createKeySecret("bad-key", []byte("not-a-key"), testKeyPassword)
+		s := createKeySecret("bad-key", &cosign.KeysBytes{PrivateBytes: []byte("not-a-key")}, testKeyPassword)
 		createTarget("tc-invalid", "bad-key", plainRelease)
 
 		expectCondition("tc-invalid", metav1.ConditionFalse, ReasonInvalidSigningKey)
@@ -259,7 +320,9 @@ var _ = Describe("TargetController signing key", func() {
 
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
-			s.Data[signingKeyField] = newKey()
+			key := newKey()
+			s.Data[signingKeyField] = key.PrivateBytes
+			s.Data[signingPublicKeyField] = key.PublicBytes
 			g.Expect(k8sClient.Update(ctx, s)).To(Succeed())
 		}, eventuallyTimeout).Should(Succeed())
 
@@ -271,7 +334,7 @@ var _ = Describe("TargetController signing key", func() {
 	})
 
 	It("does not leak key material in the condition", func() {
-		createKeySecret("not-a-key", []byte("do-not-print-this-key"), "do-not-print-this-password")
+		createKeySecret("not-a-key", &cosign.KeysBytes{PrivateBytes: []byte("do-not-print-this-key")}, "do-not-print-this-password")
 		createTarget("tc-leak-key", "not-a-key", plainRelease)
 
 		cond := expectCondition("tc-leak-key", metav1.ConditionFalse, ReasonInvalidSigningKey)
@@ -284,6 +347,7 @@ var _ = Describe("TargetController signing key", func() {
 		Eventually(func(g Gomega) {
 			rt := getRT(g, "tc-unsigned", plainRelease)
 			g.Expect(rt.Spec.SigningKeySecretRef).To(BeNil())
+			g.Expect(rt.Spec.Signing).To(BeNil())
 			g.Expect(rt.Spec.Tag).To(Equal(fmt.Sprintf("v0.0.%d-%s", plainRelease.GetGeneration(),
 				renderInputsTag(rt.Spec.ReleaseConfig.Input.Component.Ref, rt.Spec.ReleaseConfig.Input.Resources, rt.Spec.ReleaseConfig.Input.PullSecrets))))
 			g.Expect(signingCondition(g, "tc-unsigned")).To(BeNil())
@@ -292,6 +356,7 @@ var _ = Describe("TargetController signing key", func() {
 		markTask("tc-unsigned", plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
 		Eventually(func(g Gomega) {
 			g.Expect(getBootstrapRT(g, "tc-unsigned", 0).Spec.SigningKeySecretRef).To(BeNil())
+			g.Expect(getBootstrapRT(g, "tc-unsigned", 0).Spec.Signing).To(BeNil())
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
@@ -303,13 +368,15 @@ var _ = Describe("TargetController signing key", func() {
 		Eventually(func(g Gomega) {
 			rt := getRT(g, signedName("tc-signed", s), plainRelease)
 			g.Expect(rt.Spec.SigningKeySecretRef).To(Equal(ref))
-			g.Expect(rt.Spec.Tag).To(ContainSubstring("-" + signingKeyTag(s)))
+			g.Expect(rt.Spec.Tag).To(ContainSubstring("-" + keyTag(s)))
+			g.Expect(rt.Spec.Signing).To(Equal(&solarv1alpha1.SigningConfig{KeyID: keyID(s)}))
 		}, eventuallyTimeout).Should(Succeed())
 
 		markTask(signedName("tc-signed", s), plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
 
 		Eventually(func(g Gomega) {
 			g.Expect(getBootstrapRT(g, "tc-signed", 0).Spec.SigningKeySecretRef).To(Equal(ref))
+			g.Expect(getBootstrapRT(g, "tc-signed", 0).Spec.Signing).To(Equal(&solarv1alpha1.SigningConfig{KeyID: keyID(s)}))
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
@@ -324,7 +391,7 @@ var _ = Describe("TargetController signing key", func() {
 			cur, err := currentAgentCredential(ctx, k8sClient, target)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(cur).NotTo(BeNil())
-			g.Expect(rt.Spec.Tag).To(HaveSuffix("-" + signingKeyTag(s) + "-" +
+			g.Expect(rt.Spec.Tag).To(HaveSuffix("-" + keyTag(s) + "-" +
 				agentConnectionTag("https://solar.example:6443", []byte("TEST-CA")) + "-" + credentialTag(cur)))
 		}, eventuallyTimeout).Should(Succeed())
 	})
@@ -406,6 +473,37 @@ var _ = Describe("TargetController signing key", func() {
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
+	It("bumps the bootstrap version when only the key tag differs", func() {
+		// A rotation changes the release tags too, so the bootstrap input would
+		// change anyway. Changing only the bootstrap task's key tag shows the
+		// tag itself is compared.
+		s := createKeySecret("drift-key", newKey(), testKeyPassword)
+		createTarget("tc-drift", "drift-key", plainRelease)
+		markTask(signedName("tc-drift", s), plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
+
+		// rendererConfig is immutable, so swap the task for a copy with a stale
+		// tag. The controller may recreate it in between; then swap again.
+		Eventually(func(g Gomega) {
+			rt := getBootstrapRT(g, "tc-drift", 0)
+			if rt.Spec.Signing != nil && rt.Spec.Signing.KeyID == "stale" {
+				return
+			}
+			g.Expect(k8sClient.Delete(ctx, rt)).To(Succeed())
+			stale := &solarv1alpha1.RenderTask{
+				Name:      rt.Name,
+				Namespace: rt.Namespace,
+				Spec:      rt.Spec,
+			}
+			stale.Spec.Signing = &solarv1alpha1.SigningConfig{KeyID: "stale"}
+			g.Expect(k8sClient.Create(ctx, stale)).To(Succeed())
+		}, eventuallyTimeout).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(getBootstrapRT(g, "tc-drift", 1).Spec.Signing).
+				To(Equal(&solarv1alpha1.SigningConfig{KeyID: keyID(s)}))
+		}, eventuallyTimeout).Should(Succeed())
+	})
+
 	It("carries targetPublicKeySecretName into the bootstrap input and re-renders when it changes", func() {
 		s := createKeySecret("verify-key", newKey(), testKeyPassword)
 		createTarget("tc-verify", "verify-key", plainRelease)
@@ -463,7 +561,7 @@ var _ = Describe("TargetController signing key", func() {
 			g.Expect(signingCondition(g, "tc-removed")).To(BeNil())
 			rt := getRT(g, "tc-removed", plainRelease)
 			g.Expect(rt.Spec.SigningKeySecretRef).To(BeNil())
-			g.Expect(rt.Spec.Tag).NotTo(ContainSubstring(signingKeyTag(s)))
+			g.Expect(rt.Spec.Tag).NotTo(ContainSubstring(keyTag(s)))
 		}, eventuallyTimeout).Should(Succeed())
 
 		// Removing the condition writes once, it must not keep the Target reconciling.

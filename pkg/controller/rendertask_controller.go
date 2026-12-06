@@ -116,6 +116,9 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Reconcile Config Secret
 	configSecret := &corev1.Secret{}
 	err := r.Get(ctx, r.configSecretKey(res, jobNS), configSecret)
+	if err == nil && !metav1.IsControlledBy(configSecret, res) {
+		return r.deleteLeftover(ctx, res, configSecret)
+	}
 	if err != nil && apierrors.IsNotFound(err) {
 		createdSecret, err := r.createConfigSecret(ctx, res, jobNS)
 		if err != nil {
@@ -151,6 +154,9 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Reconcile Job
 	job := &batchv1.Job{}
 	err = r.Get(ctx, r.renderJobKey(res, jobNS), job)
+	if err == nil && !metav1.IsControlledBy(job, res) {
+		return r.deleteLeftover(ctx, res, job)
+	}
 	if err != nil && apierrors.IsNotFound(err) {
 		if res.Spec.TargetCredentialSecretRef != nil {
 			if err := verifyAgentCredential(ctx, r.Client, res); err != nil {
@@ -200,6 +206,20 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	return ctrlResult, nil
+}
+
+// deleteLeftover deletes a Job or config Secret that an earlier RenderTask of
+// the same name left behind, and requeues until it is gone. The Target
+// controller recreates tasks under their old name, after spec drift or to
+// retry a failed render, and the new task must not read the old task's Job
+// status or config.
+func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1alpha1.RenderTask, obj client.Object) (ctrl.Result, error) {
+	if err := r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to delete %s left by an earlier RenderTask: %w", obj.GetName(), err)
+	}
+	ctrl.LoggerFrom(ctx).V(1).Info("Deleted object left by an earlier RenderTask of the same name", "name", obj.GetName(), "renderTask", res.Name)
+
+	return ctrl.Result{RequeueAfter: time.Second}, nil
 }
 
 // taskNamespace returns the namespace to use for Jobs/Secrets.
@@ -621,10 +641,12 @@ func hasDockerConfigJSON(secret *corev1.Secret) bool {
 
 func (r *RenderTaskReconciler) createConfigSecret(ctx context.Context, res *solarv1alpha1.RenderTask, jobNS string) (*corev1.Secret, error) {
 	// Copy so the injected Signing never leaks back into the RenderTask spec,
-	// which the Target controller compares for drift.
+	// which the Target controller compares for drift. Signing is only set with
+	// the key ref, which only the controller-manager may set.
 	cfg := res.Spec.RendererConfig
+	cfg.Signing = nil
 	if res.Spec.SigningKeySecretRef != nil {
-		cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: signingKeyMountPath}
+		cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: signingKeyMountPath, KeyID: res.Spec.Signing.GetKeyID()}
 	}
 
 	cfgJson, err := json.Marshal(cfg)

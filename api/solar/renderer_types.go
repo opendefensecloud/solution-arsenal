@@ -49,7 +49,15 @@ type RendererConfig struct {
 // The key password is read from the COSIGN_PASSWORD environment variable.
 type SigningConfig struct {
 	// KeyPath is the path to the cosign private key mounted into the render job.
-	KeyPath string `json:"keyPath"`
+	// The RenderTask controller sets it; it is empty in a RenderTask spec.
+	// +optional
+	KeyPath string `json:"keyPath,omitempty"`
+	// KeyID is the SigningKeyID of the public key this render must sign with.
+	// The Target controller sets it whenever the task has a signing key. The
+	// renderer refuses to push when the mounted private key does not belong to
+	// it, so a task created before a key rotation never signs with the new key.
+	// +optional
+	KeyID string `json:"keyID,omitempty"`
 }
 
 // ReleaseConfig defines the render config for a release.

@@ -6,7 +6,9 @@ package renderer
 import (
 	"bytes"
 	"crypto"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +26,7 @@ import (
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
 
+	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 	testregistry "go.opendefense.cloud/solar/test/registry"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -48,6 +51,20 @@ func newSignTestKey() signTestKey {
 	Expect(os.WriteFile(path, keys.PrivateBytes, 0o600)).To(Succeed())
 
 	return signTestKey{path: path, password: pass, public: keys.PublicBytes}
+}
+
+// id returns the key ID of the key's public half.
+func (k signTestKey) id() string {
+	GinkgoHelper()
+
+	block, _ := pem.Decode(k.public)
+	Expect(block).NotTo(BeNil())
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	Expect(err).NotTo(HaveOccurred())
+	id, err := solarv1alpha1.SigningKeyID(pub)
+	Expect(err).NotTo(HaveOccurred())
+
+	return id
 }
 
 // pushTestImage pushes an empty image and returns its "oci://"-prefixed tag ref.
@@ -163,6 +180,17 @@ var _ = Describe("SignChart", func() {
 		Expect(err.Error()).To(ContainSubstring("failed to load key"))
 	})
 
+	It("fails for a key other than the task's", func() {
+		key, other := newSignTestKey(), newSignTestKey()
+		Expect(CheckSigningKey(key.path, key.password, other.id())).
+			To(MatchError(ContainSubstring("is not the key " + other.id())))
+	})
+
+	It("fails without a key ID", func() {
+		key := newSignTestKey()
+		Expect(CheckSigningKey(key.path, key.password, "")).To(MatchError(ContainSubstring("key ID is required")))
+	})
+
 	It("fails when the artifact is not present in the registry", func() {
 		err := SignChart(SignOptions{
 			Reference:     "oci://" + host + "/charts/never-pushed:v1.0.0",
@@ -264,12 +292,12 @@ func resolveDigest(ref string) name.Digest {
 var _ = Describe("CheckSigningKey", func() {
 	It("accepts a valid key", func() {
 		key := newSignTestKey()
-		Expect(CheckSigningKey(key.path, key.password)).To(Succeed())
+		Expect(CheckSigningKey(key.path, key.password, key.id())).To(Succeed())
 	})
 
 	It("fails when the key file does not exist", func() {
 		key := newSignTestKey()
-		err := CheckSigningKey(filepath.Join(GinkgoT().TempDir(), "absent.key"), key.password)
+		err := CheckSigningKey(filepath.Join(GinkgoT().TempDir(), "absent.key"), key.password, key.id())
 		Expect(err).To(MatchError(ContainSubstring("failed to read key")))
 	})
 
@@ -278,12 +306,12 @@ var _ = Describe("CheckSigningKey", func() {
 		invalid := filepath.Join(GinkgoT().TempDir(), "invalid.key")
 		Expect(os.WriteFile(invalid, []byte("not a pem encoded key"), 0o600)).To(Succeed())
 
-		Expect(CheckSigningKey(invalid, key.password)).To(MatchError(ContainSubstring("failed to load key")))
+		Expect(CheckSigningKey(invalid, key.password, key.id())).To(MatchError(ContainSubstring("failed to load key")))
 	})
 
 	It("fails when the key password is wrong", func() {
 		key := newSignTestKey()
-		Expect(CheckSigningKey(key.path, []byte("wrong"))).To(MatchError(ContainSubstring("failed to load key")))
+		Expect(CheckSigningKey(key.path, []byte("wrong"), key.id())).To(MatchError(ContainSubstring("failed to load key")))
 	})
 })
 

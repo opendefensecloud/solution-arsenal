@@ -4,6 +4,15 @@
 
 See [Helm installation](./installation/helm.md#upgrading) for more information.
 
+## From v0.5.0 or earlier
+
+Signed Targets now identify their key by its public half, and render Jobs check that the mounted key is the one their RenderTask was created for (see [Signing rendered charts](./signing.md)):
+
+- **Signing key Secrets need `cosign.pub`.** Add the public key to every Secret named by a Target's `spec.signing.solarPrivateKeySecretRef` before you upgrade. Without it the Target reports `SigningKeyResolved` `False` with reason `InvalidSigningKey` and renders nothing until it is added. `cosign public-key --key k8s://<namespace>/<secret>` prints the public key of such a Secret.
+- **Controller and renderer images must match.** The controller passes the key ID in the renderer config, and the renderer refuses to sign without one. A pinned `renderer.image.tag` needs bumping together with the controller.
+- **Every signed chart is rendered and signed once more.** The key tag in chart tags and RenderTask names is now derived from the public key, so every signed Target gets new release tasks and tags and a new bootstrap version. The old tags are deleted once the new bootstrap is ready. Unsigned Targets are not affected.
+- **A fixed password renders again by itself.** Changing a signing key Secret now retries the Target's failed renders; deleting the failed RenderTask by hand is no longer needed.
+
 ## From v0.4.0 or earlier
 
 Release charts are now pinned by digest (see [Rendering Pipeline](../developer-guide/rendering-pipeline.md#stage-1-release-rendertasks)). This has two effects during the upgrade:

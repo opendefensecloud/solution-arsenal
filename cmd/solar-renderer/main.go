@@ -51,10 +51,11 @@ func rootFunc(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// A key that cannot be loaded would leave a pushed chart unsigned, so
-	// fail before anything reaches the registry.
+	// A key that cannot be loaded would leave a pushed chart unsigned, and one
+	// other than the task's would sign its tag with the wrong key, so fail
+	// before anything reaches the registry.
 	if config.Signing != nil {
-		if err := renderer.CheckSigningKey(config.Signing.KeyPath, []byte(os.Getenv("COSIGN_PASSWORD"))); err != nil {
+		if err := renderer.CheckSigningKey(config.Signing.KeyPath, []byte(os.Getenv("COSIGN_PASSWORD")), config.Signing.KeyID); err != nil {
 			return fmt.Errorf("invalid signing key: %w", err)
 		}
 	}

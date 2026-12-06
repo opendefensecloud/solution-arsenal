@@ -505,6 +505,32 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 				g.Expect(configSecret.OwnerReferences).To(beOwnedByRenderTask)
 			}).Should(Succeed())
 		})
+
+		It("replaces a Job and config Secret left by an earlier task of the same name", func() {
+			// The Target controller recreates tasks under their old name. envtest
+			// runs no garbage collector, so the old task's objects stay behind.
+			old := validRenderTask("test-task-recreated", ns)
+			Expect(k8sClient.Create(ctx, old)).To(Succeed())
+			key := client.ObjectKey{Name: "render-test-task-recreated", Namespace: ns.Name}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, key, &batchv1.Job{})
+			}, eventuallyTimeout).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+
+			task := validRenderTask("test-task-recreated", ns)
+			Eventually(func() error {
+				return k8sClient.Create(ctx, task)
+			}, eventuallyTimeout).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				job := &batchv1.Job{}
+				g.Expect(k8sClient.Get(ctx, key, job)).To(Succeed())
+				g.Expect(metav1.IsControlledBy(job, task)).To(BeTrue())
+				secret := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+				g.Expect(metav1.IsControlledBy(secret, task)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+		})
 	})
 
 	Describe("RenderTask status references", func() {
@@ -725,17 +751,17 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 		It("tells the renderer where the key is, without the key", func() {
 			task := validRenderTask("test-task-signing-cfg", ns)
 			task.Spec.SigningKeySecretRef = &corev1.LocalObjectReference{Name: "target-signing"}
+			task.Spec.Signing = &solarv1alpha1.SigningConfig{KeyID: "abcd1234"}
 			Expect(k8sClient.Create(ctx, task)).To(Succeed())
 
 			secret, cfg := getConfig("test-task-signing-cfg")
-			Expect(cfg.Signing).NotTo(BeNil())
-			Expect(cfg.Signing.KeyPath).To(Equal(signingKeyMountPath))
+			Expect(cfg.Signing).To(Equal(&solarv1alpha1.SigningConfig{KeyPath: signingKeyMountPath, KeyID: "abcd1234"}))
 			Expect(secret.Data).NotTo(HaveKey(signingKeyField))
 
 			// The stored task spec stays free of the injected path.
 			stored := &solarv1alpha1.RenderTask{}
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(task), stored)).To(Succeed())
-			Expect(stored.Spec.RendererConfig.Signing).To(BeNil())
+			Expect(stored.Spec.RendererConfig.Signing).To(Equal(&solarv1alpha1.SigningConfig{KeyID: "abcd1234"}))
 		})
 
 		It("mounts nothing for a task without a signing key", func() {
@@ -753,6 +779,15 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			secret, cfg := getConfig("test-task-no-signing")
 			Expect(cfg.Signing).To(BeNil())
 			Expect(string(secret.Data["config.json"])).NotTo(ContainSubstring("signing"))
+		})
+
+		It("passes no signing config without a signing key ref", func() {
+			task := validRenderTask("test-task-signing-no-ref", ns)
+			task.Spec.Signing = &solarv1alpha1.SigningConfig{KeyPath: "/etc/passwd", KeyID: "abcd1234"}
+			Expect(k8sClient.Create(ctx, task)).To(Succeed())
+
+			_, cfg := getConfig("test-task-signing-no-ref")
+			Expect(cfg.Signing).To(BeNil())
 		})
 	})
 })
