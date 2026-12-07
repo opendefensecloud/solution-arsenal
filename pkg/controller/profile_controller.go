@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -105,9 +104,8 @@ func grantsComponentVersionResource(grant *solarv1alpha1.ReferenceGrant) bool {
 // grants the Profile's namespace access to "targets".
 type ProfileReconciler struct {
 	client.Client
-	Scheme    *runtime.Scheme
-	Recorder  events.EventRecorder
-	APIReader client.Reader
+	Scheme   *runtime.Scheme
+	Recorder events.EventRecorder
 	// WatchNamespace restricts reconciliation to this namespace.
 	WatchNamespace string
 }
@@ -116,8 +114,7 @@ type ProfileReconciler struct {
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=profiles/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=profiles/finalizers,verbs=update
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releasebindings,verbs=get;list;watch;create;update;patch;delete
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases,verbs=get;list;watch;update;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases/finalizers,verbs=update
+//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=referencegrants,verbs=get;list;watch
 //+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -174,23 +171,6 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, nil
 		}
 
-		if profile.Spec.ReleaseRef.Name != "" {
-			release := &solarv1alpha1.Release{}
-			if err := r.Get(ctx, types.NamespacedName{Name: profile.Spec.ReleaseRef.Name, Namespace: profile.Namespace}, release); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("failed to get Release for finalizer cleanup: %w", err)
-				}
-			} else if err := r.removeReleaseRefFinalizerIfUnreferenced(ctx, profile, release); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-
-		// A releaseRef change shortly before deletion can leave the previous Release protected
-		// (its binding was still terminating); no reconcile of this Profile follows to clean it up.
-		if err := r.unprotectPreviousReleases(ctx, profile); err != nil {
-			return ctrl.Result{}, err
-		}
-
 		if slices.Contains(profile.Finalizers, profileFinalizer) {
 			latest := &solarv1alpha1.Profile{}
 			if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
@@ -217,22 +197,6 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			latest.Finalizers = append(latest.Finalizers, profileFinalizer)
 			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
 				return ctrl.Result{}, fmt.Errorf("failed to add finalizer to Profile: %w", err)
-			}
-		}
-	}
-
-	// Protect the referenced Release from deletion.
-	if profile.Spec.ReleaseRef.Name != "" {
-		release := &solarv1alpha1.Release{}
-		if err := r.Get(ctx, types.NamespacedName{Name: profile.Spec.ReleaseRef.Name, Namespace: profile.Namespace}, release); err != nil {
-			if !apierrors.IsNotFound(err) {
-				return ctrl.Result{}, fmt.Errorf("failed to get Release for protection finalizer: %w", err)
-			}
-		} else if !slices.Contains(release.Finalizers, releaseRefFinalizer) {
-			latest := release.DeepCopy()
-			latest.Finalizers = append(latest.Finalizers, releaseRefFinalizer)
-			if err := r.Patch(ctx, latest, client.MergeFromWithOptions(release, client.MergeFromWithOptimisticLock{})); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to add protection finalizer to Release: %w", err)
 			}
 		}
 	}
@@ -381,10 +345,6 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			"Created ReleaseBinding for target %s", key)
 	}
 
-	if err := r.unprotectPreviousReleases(ctx, profile); err != nil {
-		return ctrl.Result{}, err
-	}
-
 	// Update status
 	original := profile.DeepCopy()
 	profile.Status.MatchedTargets = len(desiredTargets)
@@ -519,167 +479,4 @@ func (r *ProfileReconciler) mapReferenceGrantToProfiles(ctx context.Context, obj
 	}
 
 	return requests
-}
-
-// removeReleaseRefFinalizerIfUnreferenced removes releaseRefFinalizer from release when no active
-// Profile or ReleaseBinding (excluding the deleting Profile and its owned ReleaseBindings) still
-// references it.
-func (r *ProfileReconciler) removeReleaseRefFinalizerIfUnreferenced(ctx context.Context, deletingProfile *solarv1alpha1.Profile, release *solarv1alpha1.Release) error {
-	if !slices.Contains(release.Finalizers, releaseRefFinalizer) {
-		return nil
-	}
-
-	// Count Profiles (excluding self) referencing this Release.
-	profileList := &solarv1alpha1.ProfileList{}
-	if err := r.List(ctx, profileList,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexProfileByReleaseName: release.Name},
-	); err != nil {
-		return fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
-	}
-
-	for _, p := range profileList.Items {
-		if p.Name == deletingProfile.Name {
-			continue
-		}
-		if !p.DeletionTimestamp.IsZero() {
-			continue
-		}
-
-		return nil
-	}
-
-	// Count ReleaseBindings (excluding those owned by the deleting Profile) referencing this Release.
-	bindingList := &solarv1alpha1.ReleaseBindingList{}
-	if err := r.List(ctx, bindingList,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexReleaseBindingReleaseName: release.Name},
-	); err != nil {
-		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
-	}
-
-	for _, rb := range bindingList.Items {
-		if metav1.IsControlledBy(&rb, deletingProfile) {
-			continue // owned by the Profile being deleted; K8s GC will remove these
-		}
-		if !rb.DeletionTimestamp.IsZero() {
-			continue
-		}
-
-		// Check if this binding's owner Profile is also being deleted (concurrent deletion).
-		ownerRef := metav1.GetControllerOf(&rb)
-		if ownerRef != nil && ownerRef.Kind == "Profile" && ownerRef.APIVersion == solarv1alpha1.SchemeGroupVersion.String() {
-			ownerProfile := &solarv1alpha1.Profile{}
-			err := r.Get(ctx, types.NamespacedName{Name: ownerRef.Name, Namespace: rb.Namespace}, ownerProfile)
-			if apierrors.IsNotFound(err) || (err == nil && !ownerProfile.DeletionTimestamp.IsZero()) {
-				continue // owner Profile is gone or being deleted, this binding will be GC'd
-			}
-			if err != nil {
-				return fmt.Errorf("failed to check owner Profile for concurrent deletion: %w", err)
-			}
-		}
-
-		return nil
-	}
-
-	return dropReleaseRefFinalizer(ctx, r.Client, release)
-}
-
-// unprotectPreviousReleases unprotects the Releases in profile's namespace, other than its
-// current releaseRef, that nothing references anymore (e.g. after a releaseRef change).
-// Scans every Release in the namespace from the cache; index by finalizer if that gets slow.
-func (r *ProfileReconciler) unprotectPreviousReleases(ctx context.Context, profile *solarv1alpha1.Profile) error {
-	releases := &solarv1alpha1.ReleaseList{}
-	if err := r.List(ctx, releases, client.InNamespace(profile.Namespace)); err != nil {
-		return fmt.Errorf("failed to list Releases: %w", err)
-	}
-	for i := range releases.Items {
-		rel := &releases.Items[i]
-		if rel.Name == profile.Spec.ReleaseRef.Name {
-			continue
-		}
-		if err := r.unprotectIfUnreferenced(ctx, profile, rel); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// unprotectIfUnreferenced removes releaseRefFinalizer from a Release that profile no longer
-// references, once no other Profile and no ReleaseBinding references it, whatever their state.
-// Unlike removeReleaseRefFinalizerIfUnreferenced it skips nothing else: owned bindings still
-// pointing at release (cache lag after the patch, or terminating) keep it protected, and their
-// update or removal re-triggers this reconcile through Owns().
-func (r *ProfileReconciler) unprotectIfUnreferenced(ctx context.Context, profile *solarv1alpha1.Profile, release *solarv1alpha1.Release) error {
-	if !slices.Contains(release.Finalizers, releaseRefFinalizer) {
-		return nil
-	}
-
-	profileList := &solarv1alpha1.ProfileList{}
-	if err := r.List(ctx, profileList,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexProfileByReleaseName: release.Name},
-	); err != nil {
-		return fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
-	}
-	for _, p := range profileList.Items {
-		if p.Name != profile.Name {
-			return nil
-		}
-	}
-
-	bindingList := &solarv1alpha1.ReleaseBindingList{}
-	if err := r.List(ctx, bindingList,
-		client.InNamespace(release.Namespace),
-		client.MatchingFields{indexReleaseBindingReleaseName: release.Name},
-	); err != nil {
-		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
-	}
-	if len(bindingList.Items) > 0 {
-		return nil
-	}
-
-	// Confirm in uncached lists that no Profile or ReleaseBinding references this Release before dropping the finalizer.
-	confirmedProfiles := &solarv1alpha1.ProfileList{}
-	if err := r.APIReader.List(ctx, confirmedProfiles, client.InNamespace(release.Namespace)); err != nil {
-		return fmt.Errorf("failed to list Profiles for Release finalizer check: %w", err)
-	}
-	if slices.ContainsFunc(confirmedProfiles.Items, func(p solarv1alpha1.Profile) bool {
-		return p.Spec.ReleaseRef.Name == release.Name
-	}) {
-		return nil
-	}
-	confirmedBindings := &solarv1alpha1.ReleaseBindingList{}
-	if err := r.APIReader.List(ctx, confirmedBindings, client.InNamespace(release.Namespace)); err != nil {
-		return fmt.Errorf("failed to list ReleaseBindings for Release finalizer check: %w", err)
-	}
-	if slices.ContainsFunc(confirmedBindings.Items, func(b solarv1alpha1.ReleaseBinding) bool {
-		return b.Spec.ReleaseRef.Name == release.Name
-	}) {
-		return nil
-	}
-
-	return dropReleaseRefFinalizer(ctx, r.Client, release)
-}
-
-// dropReleaseRefFinalizer removes releaseRefFinalizer from the latest version of release.
-func dropReleaseRefFinalizer(ctx context.Context, c client.Client, release *solarv1alpha1.Release) error {
-	freshRelease := &solarv1alpha1.Release{}
-	if err := c.Get(ctx, client.ObjectKeyFromObject(release), freshRelease); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-
-		return fmt.Errorf("failed to get latest Release for finalizer removal: %w", err)
-	}
-	original := freshRelease.DeepCopy()
-	freshRelease.Finalizers = slices.DeleteFunc(freshRelease.Finalizers, func(s string) bool { return s == releaseRefFinalizer })
-	if err := c.Patch(ctx, freshRelease, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("failed to remove protection finalizer from Release: %w", err)
-	}
-
-	ctrl.LoggerFrom(ctx).V(1).Info("Removed protection finalizer from Release", "release", release.Name)
-
-	return nil
 }

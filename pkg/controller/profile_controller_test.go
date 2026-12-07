@@ -297,57 +297,31 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			}, eventuallyTimeout).Should(BeTrue())
 		})
 
-		It("removes releaseRefFinalizer from Release when the last Profile is deleted", func() {
-			release := validRelease("dp-prof-release-unprotect")
-			Expect(k8sClient.Create(ctx, release)).To(Succeed())
-			DeferCleanup(func() {
-				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, release, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, release))
-			})
-
-			profile := newProfile("dp-profile-last", map[string]string{"env": "dp-last"})
-			profile.Spec.ReleaseRef.Name = release.Name
-			Expect(k8sClient.Create(ctx, profile)).To(Succeed())
-
-			// Wait for protection finalizer.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			// Delete the Profile — the controller's deletion handler removes releaseRefFinalizer
-			// from Release (no other references), then removes profileFinalizer.
-			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, profile))).To(Succeed())
-
-			// releaseRefFinalizer should be removed from Release.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-
 		Context("when the Profile's releaseRef changes", func() {
 			var (
 				createRelease = func(name string) *solarv1alpha1.Release {
 					release := validRelease(name)
 					ExpectWithOffset(1, k8sClient.Create(ctx, release)).To(Succeed())
 					DeferCleanup(func() {
+						_ = client.IgnoreNotFound(k8sClient.Delete(ctx, release))
 						patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
 						_ = client.IgnoreNotFound(k8sClient.Patch(ctx, release, patch))
-						_ = client.IgnoreNotFound(k8sClient.Delete(ctx, release))
 					})
 
 					return release
 				}
 
-				hasReleaseRefFinalizer = func(g Gomega, release *solarv1alpha1.Release) bool {
+				// held checks that release still exists and that its deletion is requested.
+				held = func(g Gomega, release *solarv1alpha1.Release) {
 					updated := &solarv1alpha1.Release{}
 					g.ExpectWithOffset(1, k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
+					g.ExpectWithOffset(1, updated.DeletionTimestamp.IsZero()).To(BeFalse())
+				}
 
-					return slices.Contains(updated.Finalizers, releaseRefFinalizer)
+				gone = func(release *solarv1alpha1.Release) func() bool {
+					return func() bool {
+						return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), &solarv1alpha1.Release{}))
+					}
 				}
 
 				switchRelease = func(profile *solarv1alpha1.Profile, release string) {
@@ -363,7 +337,7 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				}
 			)
 
-			It("updates the existing ReleaseBinding in place and moves the protection", func() {
+			It("updates the existing ReleaseBinding in place and lets the old Release go", func() {
 				r1 := createRelease("rr-switch-r1")
 				r2 := createRelease("rr-switch-r2")
 				target := newTarget("rr-switch-target", map[string]string{"env": "rr-switch"})
@@ -380,7 +354,6 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 					bindings := listOwnedBindings(profile.Name)
 					g.Expect(bindings).To(HaveLen(1))
 					g.Expect(bindings[0].Spec.ReleaseRef.Name).To(Equal(r1.Name))
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
 					bindingName = bindings[0].Name
 				}, eventuallyTimeout).Should(Succeed())
 
@@ -391,12 +364,16 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 					g.Expect(bindings).To(HaveLen(1))
 					g.Expect(bindings[0].Name).To(Equal(bindingName))
 					g.Expect(bindings[0].Spec.ReleaseRef.Name).To(Equal(r2.Name))
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeFalse())
 				}, eventuallyTimeout).Should(Succeed())
+
+				// Nothing references r1 anymore; r2 is held by the Profile and its binding.
+				Expect(k8sClient.Delete(ctx, r1)).To(Succeed())
+				Eventually(gone(r1), eventuallyTimeout).Should(BeTrue())
+				Expect(k8sClient.Delete(ctx, r2)).To(Succeed())
+				Consistently(func(g Gomega) { held(g, r2) }, consistentlyDuration).Should(Succeed())
 			})
 
-			It("keeps the old Release protected while another Profile still references it", func() {
+			It("holds the old Release while another Profile still references it", func() {
 				r1 := createRelease("rr-shared-r1")
 				r2 := createRelease("rr-shared-r2")
 
@@ -410,21 +387,16 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				Expect(k8sClient.Create(ctx, other)).To(Succeed())
 				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, other)) })
 
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-
 				switchRelease(profile, r2.Name)
 
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-				Consistently(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, consistentlyDuration).Should(Succeed())
+				Expect(k8sClient.Delete(ctx, r1)).To(Succeed())
+				Consistently(func(g Gomega) { held(g, r1) }, consistentlyDuration).Should(Succeed())
+
+				Expect(k8sClient.Delete(ctx, other)).To(Succeed())
+				Eventually(gone(r1), eventuallyTimeout).Should(BeTrue())
 			})
 
-			It("keeps the old Release protected while an owned binding referencing it terminates", func() {
+			It("holds the old Release while an owned binding referencing it terminates", func() {
 				r1 := createRelease("rr-term-r1")
 				r2 := createRelease("rr-term-r2")
 				target := newTarget("rr-term-target", map[string]string{"env": "rr-term"})
@@ -441,7 +413,6 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 					bindings = listOwnedBindings(profile.Name)
 					g.Expect(bindings).To(HaveLen(1))
 					g.Expect(bindings[0].Finalizers).To(ContainElement(releaseBindingFinalizer))
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
 				}, eventuallyTimeout).Should(Succeed())
 
 				// Hold the binding in deleting state while it still references r1.
@@ -467,14 +438,10 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 
 				switchRelease(profile, r2.Name)
 
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-				Consistently(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, consistentlyDuration).Should(Succeed())
+				Expect(k8sClient.Delete(ctx, r1)).To(Succeed())
+				Consistently(func(g Gomega) { held(g, r1) }, consistentlyDuration).Should(Succeed())
 
-				// Once the binding is gone, its removal re-triggers the Profile and r1 is unprotected.
+				// Once the binding is gone, nothing references r1.
 				Eventually(func(g Gomega) {
 					current := &solarv1alpha1.ReleaseBinding{}
 					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), current)).To(Succeed())
@@ -482,153 +449,7 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 					unblocked.Finalizers = slices.DeleteFunc(unblocked.Finalizers, func(s string) bool { return s == testBlocker })
 					g.Expect(k8sClient.Patch(ctx, unblocked, client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))).To(Succeed())
 				}, eventuallyTimeout).Should(Succeed())
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeFalse())
-				}, eventuallyTimeout).Should(Succeed())
-			})
-
-			It("unprotects the old Release when the Profile is deleted before it could clean up", func() {
-				r1 := createRelease("rr-delete-r1")
-				r2 := createRelease("rr-delete-r2")
-				target := newTarget("rr-delete-target", map[string]string{"env": "rr-delete"})
-				Expect(k8sClient.Create(ctx, target)).To(Succeed())
-				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, target)) })
-
-				profile := newProfile("rr-delete-profile", map[string]string{"env": "rr-delete"})
-				profile.Spec.ReleaseRef.Name = r1.Name
-				Expect(k8sClient.Create(ctx, profile)).To(Succeed())
-				DeferCleanup(func() {
-					wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-					_ = client.IgnoreNotFound(k8sClient.Patch(ctx, profile, wipeFinalizers))
-				})
-
-				var bindings []solarv1alpha1.ReleaseBinding
-				Eventually(func(g Gomega) {
-					bindings = listOwnedBindings(profile.Name)
-					g.Expect(bindings).To(HaveLen(1))
-					g.Expect(bindings[0].Finalizers).To(ContainElement(releaseBindingFinalizer))
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-
-				// Hold the binding in deleting state while it still references r1.
-				const testBlocker = "test.solar/blocker"
-				binding := &bindings[0]
-				blockerAdded := binding.DeepCopy()
-				blockerAdded.Finalizers = append(blockerAdded.Finalizers, testBlocker)
-				Expect(k8sClient.Patch(ctx, blockerAdded, client.MergeFrom(binding))).To(Succeed())
-				DeferCleanup(func() {
-					wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-					_ = client.IgnoreNotFound(k8sClient.Patch(ctx, blockerAdded, wipeFinalizers))
-				})
-
-				unlabeled := target.DeepCopy()
-				unlabeled.Labels = nil
-				Expect(k8sClient.Patch(ctx, unlabeled, client.MergeFrom(target))).To(Succeed())
-				Eventually(func(g Gomega) {
-					current := &solarv1alpha1.ReleaseBinding{}
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), current)).To(Succeed())
-					g.Expect(current.DeletionTimestamp).NotTo(BeNil())
-				}, eventuallyTimeout).Should(Succeed())
-
-				// Switch to r2: r1 stays protected because of the terminating binding.
-				switchRelease(profile, r2.Name)
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-
-				// Delete the Profile, then let the binding go. Only the deletion path runs from here.
-				Expect(k8sClient.Delete(ctx, profile)).To(Succeed())
-				Eventually(func(g Gomega) {
-					current := &solarv1alpha1.ReleaseBinding{}
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), current)).To(Succeed())
-					unblocked := current.DeepCopy()
-					unblocked.Finalizers = slices.DeleteFunc(unblocked.Finalizers, func(s string) bool { return s == testBlocker })
-					g.Expect(k8sClient.Patch(ctx, unblocked, client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))).To(Succeed())
-				}, eventuallyTimeout).Should(Succeed())
-
-				Eventually(func(g Gomega) {
-					err := k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), &solarv1alpha1.Profile{})
-					g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeFalse())
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeFalse())
-				}, eventuallyTimeout).Should(Succeed())
-			})
-
-			It("keeps the old Release protected while a deleting Profile's binding still references it", func() {
-				r1 := createRelease("rr-deleting-r1")
-				r2 := createRelease("rr-deleting-r2")
-				target := newTarget("rr-deleting-target", map[string]string{"env": "rr-deleting"})
-				Expect(k8sClient.Create(ctx, target)).To(Succeed())
-				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, target)) })
-
-				deleting := newProfile("rr-deleting-b", map[string]string{"env": "rr-deleting"})
-				deleting.Spec.ReleaseRef.Name = r1.Name
-				Expect(k8sClient.Create(ctx, deleting)).To(Succeed())
-				DeferCleanup(func() {
-					wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-					_ = client.IgnoreNotFound(k8sClient.Patch(ctx, deleting, wipeFinalizers))
-				})
-
-				var bindings []solarv1alpha1.ReleaseBinding
-				Eventually(func(g Gomega) {
-					bindings = listOwnedBindings(deleting.Name)
-					g.Expect(bindings).To(HaveLen(1))
-					g.Expect(bindings[0].Finalizers).To(ContainElement(releaseBindingFinalizer))
-				}, eventuallyTimeout).Should(Succeed())
-
-				const testBlocker = "test.solar/blocker"
-				binding := &bindings[0]
-				blockerAdded := binding.DeepCopy()
-				blockerAdded.Finalizers = append(blockerAdded.Finalizers, testBlocker)
-				Expect(k8sClient.Patch(ctx, blockerAdded, client.MergeFrom(binding))).To(Succeed())
-				DeferCleanup(func() {
-					wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-					_ = client.IgnoreNotFound(k8sClient.Patch(ctx, blockerAdded, wipeFinalizers))
-				})
-
-				// A second Profile on r1 matching no Targets; its switch to r2 runs the cleanup on r1.
-				switching := newProfile("rr-deleting-a", map[string]string{"env": "rr-deleting-none"})
-				switching.Spec.ReleaseRef.Name = r1.Name
-				Expect(k8sClient.Create(ctx, switching)).To(Succeed())
-				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, switching)) })
-
-				Expect(k8sClient.Delete(ctx, deleting)).To(Succeed())
-				Eventually(func(g Gomega) {
-					current := &solarv1alpha1.Profile{}
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(deleting), current)).To(Succeed())
-					g.Expect(current.DeletionTimestamp).NotTo(BeNil())
-				}, eventuallyTimeout).Should(Succeed())
-
-				switchRelease(switching, r2.Name)
-
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-				Consistently(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, consistentlyDuration).Should(Succeed())
-			})
-
-			It("unprotects the old Release when the Profile matches no Targets", func() {
-				r1 := createRelease("rr-empty-r1")
-				r2 := createRelease("rr-empty-r2")
-
-				profile := newProfile("rr-empty-profile", map[string]string{"env": "rr-empty"})
-				profile.Spec.ReleaseRef.Name = r1.Name
-				Expect(k8sClient.Create(ctx, profile)).To(Succeed())
-				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, profile)) })
-
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeTrue())
-				}, eventuallyTimeout).Should(Succeed())
-
-				switchRelease(profile, r2.Name)
-
-				Eventually(func(g Gomega) {
-					g.Expect(hasReleaseRefFinalizer(g, r2)).To(BeTrue())
-					g.Expect(hasReleaseRefFinalizer(g, r1)).To(BeFalse())
-				}, eventuallyTimeout).Should(Succeed())
+				Eventually(gone(r1), eventuallyTimeout).Should(BeTrue())
 			})
 		})
 
@@ -718,11 +539,10 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			}, eventuallyTimeout).Should(BeTrue())
 
 			// Release must eventually be unprotected.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(releaseRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, release)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), &solarv1alpha1.Release{}))
+			}, eventuallyTimeout).Should(BeTrue())
 		})
 	})
 
