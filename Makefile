@@ -20,7 +20,7 @@ COSIGN ?= $(LOCALGOBIN)/cosign
 # open-component-model monorepo, so it is provisioned by the ocm-cli target below
 # and OCM is pointed at it instead.
 OCM := $(LOCALGOBIN)/ocm2
-export OCM_VERSION ?= 0.23.0
+export OCM_VERSION ?= 0.26.0
 
 DOCKER ?= docker
 
