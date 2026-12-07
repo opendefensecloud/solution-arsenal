@@ -105,14 +105,16 @@
       "allowedVersions": "<7"
     },
     {
-      "description": "Newer ocm-kit pseudo-versions declare go 1.27.1, which would drag go.mod past the 1.27.0 pinned in Dockerfile and flake.nix. Re-enable once go-overlay is bumped past 2026-09-01 and the toolchain moves to 1.27.1.",
+      "description": "ocm-kit and SolAr share the OCM Go bindings, so both move together, separate from the weekly groups.",
       "matchManagers": [
         "gomod"
       ],
       "matchPackageNames": [
-        "go.opendefense.cloud/ocm-kit"
+        "github.com/open-component-model/community/ocm-kit",
+        "ocm.software/open-component-model/bindings/go"
       ],
-      "enabled": false
+      "groupName": "ocm",
+      "groupSlug": "ocm"
     },
     {
       "description": "kube-openapi master tracks the next Kubernetes release and moved to structured-merge-diff/v7, but apimachinery v0.37.0 is still on v6, so managedfields fails to compile. Unpin once Kubernetes 0.38 ships.",
