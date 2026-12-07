@@ -437,7 +437,7 @@ Contributions are welcome! Please see the [Contributing Guide](https://github.co
 
 ### Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | ODD Team | <odd@opendefense.cloud> |  |
 
