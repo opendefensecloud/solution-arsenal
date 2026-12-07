@@ -4,6 +4,8 @@
 package solar
 
 import (
+	"slices"
+
 	"go.opendefense.cloud/kit/apiserver/resource"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,5 +32,30 @@ func incrementGenerationIfNotEqual(o resource.Object, a, b any) {
 		om := o.GetObjectMeta()
 		gen := om.GetGeneration()
 		om.SetGeneration(gen + 1)
+	}
+}
+
+// Protection finalizers. Every ComponentVersion, Release and Registry carries its
+// finalizer from creation. The protection controller removes it once the object is
+// being deleted and nothing references it any more.
+const (
+	ComponentVersionProtectionFinalizer = "solar.opendefense.cloud/componentversion-ref"
+	ReleaseProtectionFinalizer          = "solar.opendefense.cloud/release-ref"
+	RegistryProtectionFinalizer         = "solar.opendefense.cloud/registry-ref"
+)
+
+// ensureFinalizer adds finalizer to o unless it is already there.
+func ensureFinalizer(o resource.Object, finalizer string) {
+	om := o.GetObjectMeta()
+	if !slices.Contains(om.Finalizers, finalizer) {
+		om.Finalizers = append(om.Finalizers, finalizer)
+	}
+}
+
+// keepFinalizer puts finalizer back on o if an update dropped it while the object is
+// not being deleted. Only the deletion path may let go of a protection.
+func keepFinalizer(o, old resource.Object, finalizer string) {
+	if old.GetObjectMeta().DeletionTimestamp == nil {
+		ensureFinalizer(o, finalizer)
 	}
 }

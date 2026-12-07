@@ -46,10 +46,12 @@ func (o *Registry) GetGroupResource() schema.GroupResource {
 func (o *Registry) PrepareForUpdate(ctx context.Context, old runtime.Object) {
 	or := old.(*Registry)
 	incrementGenerationIfNotEqual(o, o.Spec, or.Spec)
+	keepFinalizer(o, or, RegistryProtectionFinalizer)
 }
 
 func (o *Registry) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
+	ensureFinalizer(o, RegistryProtectionFinalizer)
 }
 
 func (o *Registry) ConvertToTable(ctx context.Context, tableOptions runtime.Object) (*metav1.Table, error) {

@@ -1,0 +1,10 @@
+# Lets OCM reach the unit tests' in-process registries (httptest servers on
+# 127.0.0.1 with an ephemeral port) over plain HTTP. As of OCM CLI 0.26 an
+# http:// URL prefix alone no longer selects plain HTTP; only this config does.
+# A bare hostname key matches any port.
+type: generic.config.ocm.software/v1
+configurations:
+  - type: http.config.ocm.software/v1alpha1
+    hosts:
+      127.0.0.1:
+        plainHTTP: true

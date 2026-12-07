@@ -95,6 +95,8 @@ const (
 	// DemoUploaders configures how a transfer stores each resource in its
 	// target. See the file for what it replaces and why.
 	DemoUploaders = "test/fixtures/ocm-uploaders.yaml"
+	// DemoPlainHTTP enables plain HTTP for the in-process test registries.
+	DemoPlainHTTP = "test/fixtures/ocm-plainhttp.yaml"
 )
 
 // TransferDemo transfers the ocm-demo CTF at ctfPath into target using the OCM
@@ -106,9 +108,7 @@ const (
 // component's own repository: it records a referenceName but publishes nothing at
 // it, and a pod using that reference fails with "not found".
 //
-// The absolute reference this records carries whichever host the transfer was
-// pushed through; SolAr re-anchors it to the registry it reads the component
-// from (see ocmv2.ResolveOCIReference).
+// The target must be reachable by discovery, renderers and target workloads.
 //
 // ocmConfig may be empty, in which case no --config flag is passed.
 //
@@ -146,9 +146,9 @@ func TransferAgent(ctx context.Context, source, version, target, ocmConfig, caFi
 // transferCV transfers the component version ref into target. See TransferDemo
 // for ocmConfig and caFile.
 func transferCV(ctx context.Context, ref, target, ocmConfig, caFile string) (string, error) {
-	// Uploader configuration is always passed; credentials only when supplied.
-	// --config is repeatable and the documents are merged.
-	args := []string{"--config", DemoUploaders}
+	// Uploader and plain HTTP configuration is always passed; credentials only
+	// when supplied. --config is repeatable and the documents are merged.
+	args := []string{"--config", DemoUploaders, "--config", DemoPlainHTTP}
 	if ocmConfig != "" {
 		args = append(args, "--config", ocmConfig)
 	}

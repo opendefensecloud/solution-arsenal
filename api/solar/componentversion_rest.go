@@ -44,6 +44,7 @@ func (o *ComponentVersion) GetGroupResource() schema.GroupResource {
 func (o *ComponentVersion) PrepareForUpdate(ctx context.Context, old runtime.Object) {
 	or := old.(*ComponentVersion)
 	incrementGenerationIfNotEqual(o, o.Spec, or.Spec)
+	keepFinalizer(o, or, ComponentVersionProtectionFinalizer)
 }
 
 func (o *ComponentVersion) CopyStatusTo(obj runtime.Object) {
@@ -54,6 +55,7 @@ func (o *ComponentVersion) CopyStatusTo(obj runtime.Object) {
 
 func (o *ComponentVersion) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
+	ensureFinalizer(o, ComponentVersionProtectionFinalizer)
 	o.Status = ComponentVersionStatus{}
 }
 

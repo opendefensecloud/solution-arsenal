@@ -100,37 +100,6 @@ var _ = Describe("RegistryBindingReconciler", Ordered, func() {
 			}, eventuallyTimeout).Should(BeTrue())
 		})
 
-		It("removes registryRefFinalizer from Registry when last RegistryBinding is deleted", func() {
-			registry := validRegistry("dp-regb-registry-unprotect")
-			Expect(k8sClient.Create(ctx, registry)).To(Succeed())
-			DeferCleanup(func() {
-				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, registry, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, registry))
-			})
-
-			rb := validRegistryBinding("dp-regb-last", registry.Name)
-			Expect(k8sClient.Create(ctx, rb)).To(Succeed())
-
-			// Wait for protection finalizer.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Registry{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(registry), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			// Delete the RegistryBinding — the controller's deletion handler will call
-			// removeRegistryRefFinalizer (no other references) then remove registryBindingFinalizer.
-			Expect(k8sClient.Delete(ctx, rb)).To(Succeed())
-
-			// registryRefFinalizer should be removed from Registry.
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Registry{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(registry), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).NotTo(ContainElement(registryRefFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-
 		It("retains registryRefFinalizer when a second RegistryBinding still references the Registry", func() {
 			registry := validRegistry("dp-reg-multi")
 			Expect(k8sClient.Create(ctx, registry)).To(Succeed())

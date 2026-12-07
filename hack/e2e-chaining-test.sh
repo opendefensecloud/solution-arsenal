@@ -18,43 +18,17 @@
 
 # --- scenario ----------------------------------------------------------------
 
-# Port-forward bookkeeping: one forward at a time, always torn down, including
-# when the transfer inside it fails.
-PF_PID=""
-cleanup_pf() {
-    if [ -n "${PF_PID}" ]; then
-        kill "${PF_PID}" 2>/dev/null || true
-        PF_PID=""
-    fi
-}
-trap cleanup_pf EXIT
-
-# push_to_registry <zot-service-name> <path-prefix>
-# Pushes the ocm-demo CTF under the given registry sub-namespace. The shared
-# ocmconfig authenticates as admin against localhost, which both registries
-# accept
+# push_to_registry <zot-service-name> <path-prefix> <registry-address>
+# Upload through the same address discovery and target workloads consume.
 push_to_registry() {
-    local svc="$1" prefix="$2" port ready
-    port=$((20000 + RANDOM % 10000))
-
-    kubectl_source -n "${REG_NS}" port-forward "svc/${svc}" "${port}:443" &
-    PF_PID=$!
-
-    ready=false
-    for _ in $(seq 1 30); do
-        if (exec 3<>"/dev/tcp/localhost/${port}") 2>/dev/null; then
-            ready=true
-            break
-        fi
-        sleep 1
-    done
-    [ "${ready}" = "true" ] || fail "port-forward to ${svc} never became ready on localhost:${port}"
+    local svc="$1" prefix="$2" registry="$3"
+    kubectl_source wait "service/${svc}" -n "${REG_NS}" \
+        --for="jsonpath={.status.loadBalancer.ingress[0].ip}=${registry%:*}" --timeout=5m
 
     (
         cd "${REPO_ROOT}" || exit 1
-        OCM="${OCM}" bash hack/demo/transfer-discovery.sh "https://localhost:${port}/${prefix}"
+        OCM="${OCM}" bash hack/demo/transfer-discovery.sh "https://${registry}/${prefix}"
     )
-    cleanup_pf
 }
 
 # One package per registry, at different sub-namespace depths: single-level on
@@ -65,10 +39,10 @@ push_to_registry() {
 push_ocm_package() {
     info "PUSHING OCM PACKAGES TO SOURCE REGISTRIES:"
     kubectl_source rollout status statefulset/zot-discovery -n "${REG_NS}" --timeout 5m
-    push_to_registry zot-discovery "test"
+    push_to_registry zot-discovery "test" "$SRC_REGISTRY"
 
     kubectl_source rollout status statefulset/zot-discovery-2 -n "${REG_NS}" --timeout 5m
-    push_to_registry zot-discovery-2 "a/b"
+    push_to_registry zot-discovery-2 "a/b" "$SRC2_REGISTRY"
 }
 
 wait_source_discovery() {
@@ -155,7 +129,7 @@ dump_workflow_logs() {
     local wf="$1"
     log "--- workflow ${wf} nodes ---"
     kubectl_arc get workflows.argoproj.io -n "${WORKFLOW_NS}" "${wf}" \
-        -o jsonpath='{range .status.nodes.*}- Name: {.displayName}{"\n"}  Phase: {.phase}{"\n"}  Message:{.message}{"\n"}{end}'
+        -o jsonpath='{range .status.nodes.*}- Name: {.displayName}{"\n"}  Phase: {.phase}{"\n"}  Message:{.message}{"\n"}{end}' || true
     log "--- artifactworkflows ---"
     kubectl_arc get artifactworkflows.arc.opendefense.cloud -n "${WORKFLOW_NS}" \
         -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase}{"\n"}{end}' || true
@@ -164,7 +138,12 @@ dump_workflow_logs() {
         [[ -n "${pod}" ]] || continue
         log "### ${pod}"
         kubectl_arc logs -n "${WORKFLOW_NS}" "${pod}" --tail=50 --all-containers || true
-    done < <(kubectl_arc get pods -n "${WORKFLOW_NS}" -l workflows.argoproj.io/workflow="${wf}" -o name 2>/dev/null || true)
+    done < <(
+        kubectl_arc get pods -n "${WORKFLOW_NS}" -l workflows.argoproj.io/workflow="${wf}" -o name 2>/dev/null || true
+        # The transfers run in their own workflows, their failed pods hold the cause.
+        kubectl_arc get pods -n "${WORKFLOW_NS}" -l workflows.argoproj.io/workflow \
+            --field-selector=status.phase=Failed -o name 2>/dev/null || true
+    )
 }
 
 wait_workflow() {
@@ -186,6 +165,12 @@ wait_workflow() {
         if [[ "${phase}" == "Failed" || "${phase}" == "Error" ]]; then
             dump_workflow_logs "${wf}"
             fail "workflow ${wf} ended with phase ${phase}"
+        fi
+        # A failed transfer does not always surface in the parent phase.
+        if kubectl_arc get artifactworkflows.arc.opendefense.cloud -n "${WORKFLOW_NS}" \
+            -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' | grep -q -E 'Failed|Error'; then
+            dump_workflow_logs "${wf}"
+            fail "an ArtifactWorkflow of ${wf} failed"
         fi
         if ((SECONDS > deadline)); then
             dump_workflow_logs "${wf}"
@@ -215,7 +200,29 @@ verify_dest_discovery() {
         || fail "unexpected destination component label '${component}' (expected ${COMPONENT_NAME})"
     [[ "${tag}" == "${CV_TAG}" ]] \
         || fail "unexpected destination ComponentVersion tag '${tag}' (expected ${CV_TAG})"
+
+    local foreign
+    foreign="$(kubectl_dest get componentversions.solar.opendefense.cloud -n "${DEST_NS}" "${CV_NAME}" -o json \
+        | jq -r --arg dst "${DST_REMOTE_URL}/" \
+            '.spec.resources[] | select(.repository | startswith($dst) | not) | .repository')"
+    [[ -z "${foreign}" ]] || fail "destination resources not served by ${DST_REMOTE_URL}: ${foreign}"
+
+    local src_digests dst_digests
+    src_digests="$(resource_digests kubectl_source "${SOURCE_NS}")"
+    dst_digests="$(resource_digests kubectl_dest "${DEST_NS}")"
+    # A tag like 1.0 can match on both sides with different content, only digests prove the copy.
+    [[ "${src_digests}" != *=[!@]* ]] \
+        || fail "source resources are not pinned by digest: ${src_digests}"
+    [[ -n "${dst_digests}" && "${dst_digests}" == "${src_digests}" ]] \
+        || fail "destination resources '${dst_digests}' differ from the source '${src_digests}'"
     log "destination discovery has ${COMPONENT_NAME} @ ${registry}"
+}
+
+# resource_digests <kubectl-function> <namespace>
+# Prints the resources of the ocm-demo ComponentVersion as sorted name=digest pairs.
+resource_digests() {
+    "$1" get componentversions.solar.opendefense.cloud -n "$2" "${CV_NAME}" -o json \
+        | jq -r '[.spec.resources | to_entries[] | "\(.key)=\(.value.tag)"] | sort | join(",")'
 }
 
 summary() {
@@ -267,6 +274,42 @@ verify_dedup() {
     log "second run created no new ArtifactWorkflows (${after} total)"
 }
 
+# Releases, renders and bootstraps ocm-demo from the destination catalog.
+# demo-app.sh pins its own kubectl context, so this is single-cluster only.
+verify_dest_deploy() {
+    [[ "${DEST_CONTEXT}" == "kind-${KIND_CLUSTER}" ]] \
+        || fail "deploying from the destination needs DEST_CONTEXT=kind-${KIND_CLUSTER}, got ${DEST_CONTEXT}"
+    info "DEPLOYING FROM THE DESTINATION CATALOG (${DEST_NS}):"
+    kubectl_dest apply -n "${DEST_NS}" -f "${REPO_ROOT}/test/fixtures/e2e/zot-deploy-auth.yaml"
+
+    # The kind node pulls the images itself and cannot resolve cluster DNS names.
+    local host="${DST_REMOTE_URL%:*}" ip node
+    ip="$(kubectl_dest get service zot-deploy -n "${REG_NS}" -o jsonpath='{.spec.clusterIP}')"
+    for node in $("${KIND}" get nodes --name "${KIND_CLUSTER}"); do
+        "${DOCKER}" exec "${node}" sh -c "grep -q ' ${host}\$' /etc/hosts || echo '${ip} ${host}' >> /etc/hosts"
+    done
+    local app_ns=demo
+    (
+        cd "${REPO_ROOT}" || exit 1
+        NS="${DEST_NS}" APP_NS="${app_ns}" DISCOVERY_REGISTRY=zot-deploy-scan KIND_CLUSTER_DEV="${KIND_CLUSTER}" \
+            KUBECTL="${KUBECTL}" YQ="${YQ}" bash hack/demo/demo-app.sh
+    )
+
+    # demo-app.sh only waits for the bootstrap, the demo workload itself can still fail.
+    wait_for "demo workload running in ${app_ns}" demo_pods_ready "${app_ns}"
+    local foreign
+    foreign="$(kubectl_dest get pods -n "${app_ns}" -o json \
+        | jq -r --arg dst "${DST_REMOTE_URL}/" \
+            '.items[].spec.containers[].image | select(startswith($dst) | not)')"
+    [[ -z "${foreign}" ]] || fail "demo workload pulls images not served by ${DST_REMOTE_URL}: ${foreign}"
+}
+
+# demo_pods_ready <namespace>
+demo_pods_ready() {
+    kubectl_dest get pods -n "$1" -o json | jq -e \
+        '.items | length > 0 and all(.[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' >/dev/null
+}
+
 cmd_test() {
     verify_referenced_secrets
     push_ocm_package
@@ -277,5 +320,6 @@ cmd_test() {
     verify_multi_registry_transfers
     verify_dest_discovery
     verify_dedup
+    verify_dest_deploy
     summary
 }

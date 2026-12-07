@@ -69,7 +69,6 @@ rules:
   resources:
   - componentversions
   - profiles
-  - registries
   - registrybindings
   verbs:
   - get
@@ -82,7 +81,6 @@ rules:
   resources:
   - componentversions/finalizers
   - profiles/finalizers
-  - registries/finalizers
   - registrybindings/finalizers
   - releasebindings/finalizers
   - releases/finalizers
@@ -112,6 +110,15 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - solar.opendefense.cloud
+  resources:
+  - registries
+  verbs:
+  - get
+  - list
+  - patch
   - watch
 - apiGroups:
   - solar.opendefense.cloud
