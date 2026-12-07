@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3454,10 +3454,11 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <li><a href="../rendering-pipeline/">Rendering pipeline</a> — how Targets, Releases, and RenderTasks produce deployable Helm charts</li>
 <li><a href="../componentversion_controller/">ComponentVersion controller</a> — self-finalizer on ComponentVersions so their deletion is observable</li>
 <li><a href="../release_controller/">Release controller</a> — validates Release → ComponentVersion references</li>
-<li><a href="../releasebinding_controller/">ReleaseBinding controller</a> — deletion protection for Releases referenced by a binding</li>
+<li><a href="../releasebinding_controller/">ReleaseBinding controller</a> — <code>Granted</code> condition of cross-namespace bindings</li>
 <li><a href="../profile_controller/">Profile controller</a> — automates ReleaseBinding creation via label selectors</li>
 <li><a href="../target_controller/">Target controller</a> — orchestrates the rendering pipeline per target cluster</li>
-<li><a href="../registrybinding_controller/">RegistryBinding controller</a> — deletion protection for Registries referenced by bindings</li>
+<li><a href="../registrybinding_controller/">RegistryBinding controller</a> — finalizer of RegistryBindings</li>
+<li><a href="../deletion-protection/">Deletion protection</a> — keeps referenced ComponentVersions, Releases and Registries from being deleted</li>
 <li><a href="../rendertask_controller/">RenderTask controller</a> — lifecycle of individual RenderTask resources</li>
 <li><a href="../renderartifact_controller/">RenderArtifact controller</a> — reference counting and OCI tag cleanup for pushed charts</li>
 </ul>

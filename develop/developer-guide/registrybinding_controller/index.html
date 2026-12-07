@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3278,8 +3278,8 @@
 
 <h1 id="registrybinding-controller-documentation">RegistryBinding Controller Documentation<a class="headerlink" href="#registrybinding-controller-documentation" title="Permanent link">¶</a></h1>
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">¶</a></h2>
-<p>The RegistryBinding controller manages the deletion-protection finalizer on the <code>Registry</code> referenced by each <code>RegistryBinding</code>. It ensures that a Registry cannot be deleted while any active RegistryBinding or Target still references it.</p>
-<p>This controller complements the Target controller's registry protection: the Target controller places <code>solar.opendefense.cloud/registry-ref</code> on a Registry when it processes a Target, but RegistryBindings (which also reference registries for pull-credential resolution) are handled here.</p>
+<p>The RegistryBinding controller only manages the finalizer of each <code>RegistryBinding</code>.</p>
+<p>The Registry a binding references cannot be deleted while the binding exists. The controller does not handle that itself, see <a href="../deletion-protection/">Deletion protection</a>.</p>
 <h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">¶</a></h2>
 <div class="panzoom-box" data-key="alt" id="panzoom0" oncontextmenu="return false;">
     
@@ -3310,8 +3310,7 @@
     end
 
     Ctrl --&gt;|reconciles| RegB
-    RegB --&gt;|spec.registryRef| Reg
-    Ctrl --&gt;|adds/removes registryRefFinalizer| Reg</code></pre> 
+    RegB --&gt;|spec.registryRef| Reg</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom
 </div>
@@ -3331,20 +3330,9 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <td>RegistryBinding</td>
 <td>Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected</td>
 </tr>
-<tr>
-<td><code>solar.opendefense.cloud/registry-ref</code></td>
-<td>Registry</td>
-<td>Prevents deletion of the referenced Registry while any Target or RegistryBinding references it</td>
-</tr>
 </tbody>
 </table>
-<p>On deletion, the controller:</p>
-<ol>
-<li>Checks whether any other active Target (across all namespaces) or RegistryBinding still references the same Registry.</li>
-<li>If none remain, removes <code>solar.opendefense.cloud/registry-ref</code> from the Registry.</li>
-<li>Removes <code>solar.opendefense.cloud/registrybinding-finalizer</code> from the RegistryBinding, allowing it to be garbage-collected.</li>
-</ol>
-<p><code>solar.opendefense.cloud/registry-ref</code> is a shared finalizer: both this controller and the Target controller place it on a Registry. The reference count check always considers both Targets and RegistryBindings before removing it.</p>
+<p>On deletion, the controller removes <code>solar.opendefense.cloud/registrybinding-finalizer</code> from the RegistryBinding, allowing it to be garbage-collected.</p>
 <h2 id="watch-triggers">Watch Triggers<a class="headerlink" href="#watch-triggers" title="Permanent link">¶</a></h2>
 <p>The RegistryBinding controller is triggered when:</p>
 <ul>
@@ -3373,8 +3361,8 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 </button>
     </nav>
     <pre class="mermaid"><code>flowchart LR
-    TargetCtrl[Target Controller] --&gt;|also protects| Registry
-    RegBCtrl[RegistryBinding Controller] --&gt;|protects| Registry
+    Protection[Protection Controller] --&gt;|protects| Registry
+    TargetCtrl[Target Controller]
     TargetCtrl --&gt;|consumes| RegistryBinding</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom

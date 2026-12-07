@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -1318,6 +1318,17 @@
     <span class="md-ellipsis">
       
         Helm
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#from-v050-or-earlier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From v0.5.0 or earlier
       
     </span>
   </a>
@@ -3163,6 +3174,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#from-v050-or-earlier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From v0.5.0 or earlier
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-v040-or-earlier" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3213,6 +3235,14 @@
 <h1 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">¶</a></h1>
 <h2 id="helm">Helm<a class="headerlink" href="#helm" title="Permanent link">¶</a></h2>
 <p>See <a href="../installation/helm/#upgrading">Helm installation</a> for more information.</p>
+<h2 id="from-v050-or-earlier">From v0.5.0 or earlier<a class="headerlink" href="#from-v050-or-earlier" title="Permanent link">¶</a></h2>
+<p>Referenced ComponentVersions, Releases and Registries are now protected by a finalizer that every such object carries from creation (see <a href="../../developer-guide/deletion-protection/">Deletion protection</a>). During the upgrade:</p>
+<ul>
+<li><strong>Existing objects get the finalizer</strong> when the controller manager starts. Nothing has to be done.</li>
+<li><strong>Objects stuck in <code>Terminating</code> although nothing references them are released.</strong> This was possible after a Release, Profile, ReleaseBinding, Target or RegistryBinding had been pointed at another object.</li>
+<li><strong>Deleting a Registry now needs the controller manager to be running</strong>, as deleting a ComponentVersion or a Release already did.</li>
+<li><strong>A rollback needs a manual step.</strong> Earlier versions do not remove the finalizer from an object that never had a referrer, so deleting such an object waits until the finalizer is removed by hand.</li>
+</ul>
 <h2 id="from-v040-or-earlier">From v0.4.0 or earlier<a class="headerlink" href="#from-v040-or-earlier" title="Permanent link">¶</a></h2>
 <p>Release charts are now pinned by digest (see <a href="../../developer-guide/rendering-pipeline/#stage-1-release-rendertasks">Rendering Pipeline</a>). This has two effects during the upgrade:</p>
 <ul>

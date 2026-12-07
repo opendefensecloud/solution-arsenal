@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3357,14 +3357,12 @@
     Ctrl --&gt;|reconciles| Rel
     Rel --&gt;|resolves| CV
     CV --&gt;|spec.componentName| Ctrl
-    Ctrl --&gt;|writes status.effectiveUniqueName| Rel
-    Ctrl --&gt;|adds/removes componentversion-ref| CV</code></pre> 
+    Ctrl --&gt;|writes status.effectiveUniqueName| Rel</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom
 </div>
 </div>
 <h2 id="finalizers">Finalizers<a class="headerlink" href="#finalizers" title="Permanent link">¶</a></h2>
-<p>The Release controller manages two finalizers:</p>
 <table>
 <thead>
 <tr>
@@ -3379,20 +3377,10 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <td>Release</td>
 <td>Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected</td>
 </tr>
-<tr>
-<td><code>solar.opendefense.cloud/componentversion-ref</code></td>
-<td>ComponentVersion</td>
-<td>Prevents deletion of the referenced ComponentVersion while any Release references it</td>
-</tr>
 </tbody>
 </table>
-<p>On deletion, the controller:</p>
-<ol>
-<li>Checks whether any other active Release still references the same ComponentVersion.</li>
-<li>If none remain, removes <code>solar.opendefense.cloud/componentversion-ref</code> from the ComponentVersion.</li>
-<li>Removes <code>solar.opendefense.cloud/release-finalizer</code> from the Release, allowing it to be garbage-collected.</li>
-</ol>
-<p>Cross-namespace references (resolved via <code>ReferenceGrant</code>) are considered when counting active references.</p>
+<p>On deletion, the controller removes <code>solar.opendefense.cloud/release-finalizer</code> from the Release, allowing it to be garbage-collected.</p>
+<p>The ComponentVersion a Release references cannot be deleted while the Release exists. The Release controller does not handle that itself, see <a href="../deletion-protection/">Deletion protection</a>.</p>
 <h2 id="status-conditions">Status Conditions<a class="headerlink" href="#status-conditions" title="Permanent link">¶</a></h2>
 <div class="panzoom-box" data-key="alt" id="panzoom0" oncontextmenu="return false;">
     

@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3447,14 +3447,12 @@
     Prof --&gt;|creates / owns| RB2
 
     RB1 --&gt;|binds Target A to| Rel
-    RB2 --&gt;|binds Target B to| Rel
-    Ctrl --&gt;|adds/removes release-ref| Rel</code></pre> 
+    RB2 --&gt;|binds Target B to| Rel</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom
 </div>
 </div>
 <h2 id="finalizers">Finalizers<a class="headerlink" href="#finalizers" title="Permanent link">¶</a></h2>
-<p>The Profile controller manages two finalizers:</p>
 <table>
 <thead>
 <tr>
@@ -3469,23 +3467,15 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <td>Profile</td>
 <td>Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected</td>
 </tr>
-<tr>
-<td><code>solar.opendefense.cloud/release-ref</code></td>
-<td>Release</td>
-<td>Prevents deletion of the referenced Release while any Profile or ReleaseBinding references it</td>
-</tr>
 </tbody>
 </table>
-<p>On deletion, the controller follows this sequence to ensure the Release is never left unprotected while bindings that reference it still exist:</p>
+<p>On deletion, the controller:</p>
 <ol>
 <li>Explicitly deletes any owned ReleaseBindings that have not yet been deleted.</li>
 <li>Blocks (returns without removing finalizers) until every owned ReleaseBinding is fully gone from the API. The <code>Owns()</code> watch re-triggers the reconcile as each binding is removed.</li>
-<li>Once all owned bindings are gone, checks whether any other active Profile or ReleaseBinding still references the same Release.</li>
-<li>If none remain, removes <code>solar.opendefense.cloud/release-ref</code> from the Release.</li>
 <li>Removes <code>solar.opendefense.cloud/profile-finalizer</code> from the Profile, allowing it to be garbage-collected.</li>
 </ol>
-<p>Outside deletion, every reconcile also removes <code>solar.opendefense.cloud/release-ref</code> from other Releases in the namespace that no other Profile and no ReleaseBinding references anymore, for example the previous Release after a <code>releaseRef</code> change. Profiles and ReleaseBindings that are being deleted still count as references here, so the Release stays protected until they are fully gone.</p>
-<p>Note: <code>solar.opendefense.cloud/release-ref</code> is a shared finalizer — both the Profile controller and the ReleaseBinding controller place it on a Release. The reference count check always considers both Profiles and ReleaseBindings before removing it.</p>
+<p>The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists. The Profile controller does not handle that itself, see <a href="../deletion-protection/">Deletion protection</a>.</p>
 <h3 id="operational-risk-profile-stuck-in-terminating">Operational risk: Profile stuck in Terminating<a class="headerlink" href="#operational-risk-profile-stuck-in-terminating" title="Permanent link">¶</a></h3>
 <p>Because the Profile controller explicitly waits for every owned ReleaseBinding to be fully removed from the API before proceeding, a permanently stuck ReleaseBinding will block Profile deletion indefinitely. This can happen if the ReleaseBinding controller has a bug that prevents it from removing <code>solar.opendefense.cloud/releasebinding-finalizer</code> from a binding that has already been marked for deletion.</p>
 <p>There is no automatic timeout or retry limit — the <code>Owns()</code> watch only re-triggers the Profile reconcile when a binding <em>changes</em>, so a binding that never changes will leave the Profile waiting forever with no further events.</p>

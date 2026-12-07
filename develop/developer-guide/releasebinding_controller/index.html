@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3300,8 +3300,8 @@
 
 <h1 id="releasebinding-controller-documentation">ReleaseBinding Controller Documentation<a class="headerlink" href="#releasebinding-controller-documentation" title="Permanent link">¶</a></h1>
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">¶</a></h2>
-<p>The ReleaseBinding controller manages the deletion-protection finalizer on the <code>Release</code> referenced by each <code>ReleaseBinding</code>. It ensures that a Release cannot be deleted while any active binding (Profile-created or manually created) still references it.</p>
-<p>This controller complements the Profile controller's release protection: the Profile controller places <code>solar.opendefense.cloud/release-ref</code> on a Release when it processes a Profile, but manually created ReleaseBindings (those without a Profile owner) are handled here.</p>
+<p>The ReleaseBinding controller maintains the <code>Granted</code> condition of each <code>ReleaseBinding</code>, see <a href="#status">Status</a>.</p>
+<p>The Release a binding references cannot be deleted while the binding exists. The controller does not handle that itself, see <a href="../deletion-protection/">Deletion protection</a>.</p>
 <h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">¶</a></h2>
 <div class="panzoom-box" data-key="alt" id="panzoom0" oncontextmenu="return false;">
     
@@ -3333,7 +3333,7 @@
 
     Ctrl --&gt;|reconciles| RB
     RB --&gt;|spec.releaseRef| Rel
-    Ctrl --&gt;|adds/removes releaseRefFinalizer| Rel</code></pre> 
+    Ctrl --&gt;|writes Granted| RB</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom
 </div>
@@ -3353,21 +3353,9 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <td>ReleaseBinding</td>
 <td>Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected</td>
 </tr>
-<tr>
-<td><code>solar.opendefense.cloud/release-ref</code></td>
-<td>Release</td>
-<td>Prevents deletion of the referenced Release while any Profile or ReleaseBinding references it</td>
-</tr>
 </tbody>
 </table>
-<p>On deletion, the controller:</p>
-<ol>
-<li>Checks whether any other active Profile or ReleaseBinding still references the same Release.</li>
-<li>If none remain, removes <code>solar.opendefense.cloud/release-ref</code> from the Release.</li>
-<li>Removes <code>solar.opendefense.cloud/releasebinding-finalizer</code> from the ReleaseBinding, allowing it to be garbage-collected.</li>
-</ol>
-<p><code>solar.opendefense.cloud/release-ref</code> is a shared finalizer: both this controller and the Profile controller place it on a Release. The reference count check always considers both Profiles and ReleaseBindings before removing it. ReleaseBindings owned by a Profile that is itself being deleted are excluded from the active count.</p>
-<p>There is one additional guard: if a Profile is in the process of deletion but still holds <code>solar.opendefense.cloud/profile-finalizer</code>, the ReleaseBinding controller skips removing <code>release-ref</code> entirely and defers to the Profile controller. The Profile controller removes <code>release-ref</code> only after all its owned ReleaseBindings are fully gone from the API, which closes the window where the Release could otherwise become deletable while active bindings still existed.</p>
+<p>On deletion, the controller removes <code>solar.opendefense.cloud/releasebinding-finalizer</code> from the ReleaseBinding, allowing it to be garbage-collected.</p>
 <h2 id="status">Status<a class="headerlink" href="#status" title="Permanent link">¶</a></h2>
 <p><code>ReleaseBinding</code> has a <code>/status</code> subresource: updates to the main resource keep the stored status. This controller
 writes only the <code>Granted</code> condition, and only on bindings whose <code>spec.targetRef.namespace</code> names another namespace:</p>
@@ -3429,8 +3417,7 @@ writes only the <code>Granted</code> condition, and only on bindings whose <code
     </nav>
     <pre class="mermaid"><code>flowchart LR
     ProfileCtrl[Profile Controller] --&gt;|creates| ReleaseBinding
-    RBCtrl[ReleaseBinding Controller] --&gt;|protects| Release
-    ProfileCtrl --&gt;|also protects| Release
+    Protection[Protection Controller] --&gt;|protects| Release
     TargetCtrl[Target Controller] --&gt;|consumes| ReleaseBinding</code></pre> 
     <div class="panzoom-info-box panzoom-info-box-bottom panzoom-hidden">
 Hold "Alt" / "Option" to enable pan &amp; zoom

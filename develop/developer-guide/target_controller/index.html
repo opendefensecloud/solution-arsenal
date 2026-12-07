@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3823,7 +3823,6 @@ written when it changed.</p>
 bindings deployed to it, also from namespaces they can't read. This is deliberate, so a Target's owner sees which
 release from another namespace fails. Reading the binding itself still needs access to its namespace.</p>
 <h2 id="finalizers">Finalizers<a class="headerlink" href="#finalizers" title="Permanent link">¶</a></h2>
-<p>The Target controller manages two finalizers:</p>
 <table>
 <thead>
 <tr>
@@ -3838,21 +3837,14 @@ release from another namespace fails. Reading the binding itself still needs acc
 <td>Target</td>
 <td>Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected</td>
 </tr>
-<tr>
-<td><code>solar.opendefense.cloud/registry-ref</code></td>
-<td>Registry</td>
-<td>Prevents deletion of the referenced Registry while any Target or RegistryBinding references it</td>
-</tr>
 </tbody>
 </table>
 <p>On deletion, the controller:</p>
 <ol>
-<li>Checks whether any other active Target or RegistryBinding still references the same Registry.</li>
-<li>If none remain, removes <code>solar.opendefense.cloud/registry-ref</code> from the Registry.</li>
 <li>Deletes all RenderTasks owned by the Target.</li>
 <li>Removes <code>solar.opendefense.cloud/target-finalizer</code> from the Target, allowing it to be garbage-collected.</li>
 </ol>
-<p>Note: <code>solar.opendefense.cloud/registry-ref</code> is a shared finalizer managed by both the Target controller and the RegistryBinding controller. The reference count check always considers both before removing it.</p>
+<p>The Registry a Target references cannot be deleted while the Target exists. The Target controller does not handle that itself, see <a href="../deletion-protection/">Deletion protection</a>.</p>
 <h2 id="rendertask-naming">RenderTask Naming<a class="headerlink" href="#rendertask-naming" title="Permanent link">¶</a></h2>
 <table>
 <thead>
@@ -4056,7 +4048,6 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
     Note over K8s: RenderArtifact controller GCs any now-unreferenced artifacts
     TargetCtrl-&gt;&gt;K8s: List active Targets + RegistryBindings referencing Registry
     alt no other active referencers
-        TargetCtrl-&gt;&gt;K8s: Remove registry-ref from Registry
     end
     TargetCtrl-&gt;&gt;K8s: Remove target-finalizer
     Note over K8s: Target is garbage-collected</code></pre> 
