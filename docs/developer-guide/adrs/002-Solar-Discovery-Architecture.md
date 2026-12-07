@@ -1,8 +1,7 @@
 ---
+title: SolAr Discovery Architecture
+weight: 3
 status: accepted
-date:
 ---
-
-# SolAr Discovery Architecture
 
 ![Solar Discovery Architecture](./img/solar-discovery.drawio.svg)

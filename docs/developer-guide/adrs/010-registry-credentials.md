@@ -1,9 +1,9 @@
 ---
+title: Registry Binding Credentials
+weight: 12
 status: accepted
 date: 2026-04-13
 ---
-
-# Registry Binding Credentials
 
 ## Context and Problem Statement
 

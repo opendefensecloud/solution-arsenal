@@ -1,4 +1,6 @@
-# Setting up the solar-agent
+---
+title: Setting up the solar-agent
+---
 
 This page is for operators of a SolAr installation. It covers how to switch on
 agent credentials, how to publish the agent to Targets, and how to rotate or

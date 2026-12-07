@@ -1,9 +1,9 @@
 ---
+title: Split Target Concerns into Registry, ReleaseBinding and RegistryBinding
+weight: 10
 status: accepted
 date: 2026-04-09
 ---
-
-# Split Target Concerns into Registry, ReleaseBinding and RegistryBinding
 
 ![Target Split into Bindings](./img/009-targetsplit.png)
 

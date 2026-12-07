@@ -1,9 +1,9 @@
 ---
+title: Air-Gapped Catalog Chaining via Offline OCM Transport
+weight: 18
 status: proposed
 date: 2026-08-19
 ---
-
-# Air-Gapped Catalog Chaining via Offline OCM Transport
 
 > **Decision at a glance.** For a *fully* air-gapped destination Solar chains its
 > catalog **over physical media, not a network**. The transport layer from

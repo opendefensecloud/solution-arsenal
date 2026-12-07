@@ -1,9 +1,9 @@
 ---
+title: Products with Several Helm Charts
+weight: 22
 status: proposed
 date: 2026-11-19
 ---
-
-# Products with Several Helm Charts
 
 ## Context and Problem Statement
 

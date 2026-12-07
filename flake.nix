@@ -30,6 +30,7 @@
           goVersion = "1.27.4";
           packages = with pkgs; [
             fluxcd
+            hugo
             nodejs_22
             pnpm
           ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ];

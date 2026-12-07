@@ -1,9 +1,9 @@
 ---
+title: Unique Release Name
+weight: 5
 status: accepted
 date: 2026-03-06
 ---
-
-# Unique Release Name
 
 ## Context and Problem Statement
 

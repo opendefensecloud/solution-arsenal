@@ -1,4 +1,7 @@
-# ReferenceGrants
+---
+title: ReferenceGrants
+weight: 4
+---
 
 A `ReferenceGrant` authorizes cross-namespace references between SolAr resources. Without a grant, controllers refuse to follow any reference that crosses a namespace boundary and set a `NotGranted` status condition on the referencing resource.
 

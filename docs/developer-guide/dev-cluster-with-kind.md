@@ -1,10 +1,12 @@
-# Development Cluster with Kind
+---
+title: Development Cluster with Kind
+weight: 5
+---
 
 This guide describes how to set up a local development cluster using [Kind](https://kind.sigs.k8s.io/) for testing and developing SolAr.
 
-!!! warning
-
-    This setup is intended for local development and testing only. Do not use in production.
+> [!WARNING]
+> This setup is intended for local development and testing only. Do not use in production.
 
 ## Prerequisites
 

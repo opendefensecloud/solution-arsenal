@@ -1,9 +1,9 @@
 ---
+title: "Rename `HydratedTarget` to `Bootstrap`"
+weight: 8
 status: accepted
 date: 2026-04-02
 ---
-
-# Rename `HydratedTarget` to `Bootstrap`
 
 ## Context and Problem Statement
 

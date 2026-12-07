@@ -1,9 +1,9 @@
 ---
+title: Solar Artifact Signing
+weight: 16
 status: accepted
 date: 2026-07-06
 ---
-
-# Solar Artifact Signing
 
 ## Context and Problem Statement
 

@@ -1,4 +1,7 @@
-# Releasing
+---
+title: Releasing
+weight: 9
+---
 
 Releases are cut with the [Release workflow](https://github.com/opendefensecloud/solution-arsenal/blob/main/.github/workflows/release.yaml), which calls dev-kit's [shared release workflows](https://github.com/opendefensecloud/dev-kit#release-workflow). They compute the version and notes from [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) messages, tag the commit and create the draft release. This repository only keeps the triggers and the release-asset build. There is no release PR and no manual tagging.
 

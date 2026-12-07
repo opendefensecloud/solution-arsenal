@@ -1,10 +1,12 @@
-# Frontend Development
+---
+title: Frontend Development
+weight: 6
+---
 
 This guide describes how to develop the SolAr frontend (the `web/` package) against a local Kind cluster.
 
-!!! warning
-
-    This setup is intended for local development only. Do not use it in production.
+> [!WARNING]
+> This setup is intended for local development only. Do not use it in production.
 
 ## Prerequisites
 

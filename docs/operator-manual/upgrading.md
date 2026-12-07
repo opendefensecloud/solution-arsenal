@@ -1,4 +1,6 @@
-# Upgrading
+---
+title: Upgrading
+---
 
 ## Helm
 

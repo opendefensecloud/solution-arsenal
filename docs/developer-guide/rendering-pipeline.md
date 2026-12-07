@@ -1,4 +1,7 @@
-# Rendering Pipeline
+---
+title: Rendering Pipeline
+weight: 4
+---
 
 This document describes how SolAr renders Helm charts for deployment targets and how the resulting FluxCD resources relate to each other.
 
@@ -149,7 +152,7 @@ This matters because release chart paths are scoped by namespace rather than by 
 
 Bootstrap charts are never shared this way: their path includes the target name, so each Target's bootstrap artifact has exactly one binding.
 
-See the [RenderArtifact controller](./renderartifact_controller.md) for the reference-counting and OCI cleanup details.
+See the [RenderArtifact controller](./controllers/renderartifact_controller.md) for the reference-counting and OCI cleanup details.
 
 ## Registry Layout
 
