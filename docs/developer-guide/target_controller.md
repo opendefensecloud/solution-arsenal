@@ -123,21 +123,16 @@ release from another namespace fails. Reading the binding itself still needs acc
 
 ## Finalizers
 
-The Target controller manages two finalizers:
-
 | Finalizer | On resource | Purpose |
 |---|---|---|
 | `solar.opendefense.cloud/target-finalizer` | Target | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-| `solar.opendefense.cloud/registry-ref` | Registry | Prevents deletion of the referenced Registry while any Target or RegistryBinding references it |
 
 On deletion, the controller:
 
-1. Checks whether any other active Target or RegistryBinding still references the same Registry.
-2. If none remain, removes `solar.opendefense.cloud/registry-ref` from the Registry.
-3. Deletes all RenderTasks owned by the Target.
-4. Removes `solar.opendefense.cloud/target-finalizer` from the Target, allowing it to be garbage-collected.
+1. Deletes all RenderTasks owned by the Target.
+2. Removes `solar.opendefense.cloud/target-finalizer` from the Target, allowing it to be garbage-collected.
 
-Note: `solar.opendefense.cloud/registry-ref` is a shared finalizer managed by both the Target controller and the RegistryBinding controller. The reference count check always considers both before removing it.
+The Registry a Target references cannot be deleted while the Target exists. The Target controller does not handle that itself, see [Deletion protection](./deletion-protection.md).
 
 ## RenderTask Naming
 
@@ -251,7 +246,6 @@ sequenceDiagram
     Note over K8s: RenderArtifact controller GCs any now-unreferenced artifacts
     TargetCtrl->>K8s: List active Targets + RegistryBindings referencing Registry
     alt no other active referencers
-        TargetCtrl->>K8s: Remove registry-ref from Registry
     end
     TargetCtrl->>K8s: Remove target-finalizer
     Note over K8s: Target is garbage-collected

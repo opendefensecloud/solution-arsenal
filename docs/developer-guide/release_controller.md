@@ -22,25 +22,17 @@ flowchart TD
     Rel -->|resolves| CV
     CV -->|spec.componentName| Ctrl
     Ctrl -->|writes status.effectiveUniqueName| Rel
-    Ctrl -->|adds/removes componentversion-ref| CV
 ```
 
 ## Finalizers
 
-The Release controller manages two finalizers:
-
 | Finalizer | On resource | Purpose |
 |---|---|---|
 | `solar.opendefense.cloud/release-finalizer` | Release | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-| `solar.opendefense.cloud/componentversion-ref` | ComponentVersion | Prevents deletion of the referenced ComponentVersion while any Release references it |
 
-On deletion, the controller:
+On deletion, the controller removes `solar.opendefense.cloud/release-finalizer` from the Release, allowing it to be garbage-collected.
 
-1. Checks whether any other active Release still references the same ComponentVersion.
-2. If none remain, removes `solar.opendefense.cloud/componentversion-ref` from the ComponentVersion.
-3. Removes `solar.opendefense.cloud/release-finalizer` from the Release, allowing it to be garbage-collected.
-
-Cross-namespace references (resolved via `ReferenceGrant`) are considered when counting active references.
+The ComponentVersion a Release references cannot be deleted while the Release exists. The Release controller does not handle that itself, see [Deletion protection](./deletion-protection.md).
 
 ## Status Conditions
 
