@@ -27,9 +27,10 @@ OCM_DEMO_VERSION="${OCM_DEMO_VERSION:-0.1.0}"
 # opendefensecloud/ocm to try an unreleased version.
 OCM_AGENT_VERSION="${OCM_AGENT_VERSION:?OCM_AGENT_VERSION must be set, see the Makefile}"
 OCM_AGENT_REPO="${OCM_AGENT_REPO:-ghcr.io/opendefensecloud}"
-# hack/dev-cluster.sh writes the cluster CA here. It is not taken from
-# SSL_CERT_FILE, which a nix shell may preset to its own bundle. Only the
-# transfers into the cluster's registry trust it, see transfer().
+# hack/dev-cluster.sh writes the cluster CA here. Not taken from SSL_CERT_FILE,
+# which a nix shell may preset to its own bundle. A caller's SSL_CERT_FILE is
+# unset so the read from ghcr keeps the system roots; only transfer() trusts
+# the cluster CA.
 CLUSTER_CA="${CLUSTER_CA:-$(pwd)/test/fixtures/ca.crt}"
 unset SSL_CERT_FILE
 
@@ -39,7 +40,8 @@ target="${1:?usage: transfer-discovery.sh <target-registry-url>}"
 # artifact in the target registry so workloads can pull it. Without it a resource
 # stays addressable only by digest inside the component's own repository.
 transfer() {
-    SSL_CERT_FILE="$CLUSTER_CA" NIX_SSL_CERT_FILE="$CLUSTER_CA" "$OCM" --config "$OCM_UPLOADERS" --config "$OCM_CONFIG" \
+    SSL_CERT_FILE="$CLUSTER_CA" NIX_SSL_CERT_FILE="$CLUSTER_CA" \
+        "$OCM" --config "$OCM_UPLOADERS" --config "$OCM_CONFIG" \
         transfer cv "$1" "$target"
 }
 
