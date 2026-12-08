@@ -235,6 +235,9 @@ test.describe("YAML editor", () => {
     const save = parent.getByRole("button", { name: "Save" });
 
     const maximize = parent.getByRole("button", { name: `Maximize ${label}` });
+    await maximize.focus();
+    await page.keyboard.press("Tab");
+    await expect(editor).toBeFocused();
     await maximize.click();
     const fullscreen = page.getByRole("dialog", { name: label });
     const expandedEditor = fullscreen.getByRole("textbox", { name: label });
