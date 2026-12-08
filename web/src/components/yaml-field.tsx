@@ -289,7 +289,10 @@ export function YamlField({
         extensions: [editorExtensions, configuration.of(fieldExtensions)],
       })
       if (editor) editor.setState(state)
-      else view.current = new EditorView({ state, parent: inlineHost.current! })
+      else {
+        view.current = new EditorView({ state, parent: inlineHost.current! })
+        view.current.setTabFocusMode(true)
+      }
     } else if (configuration.get(editor.state) !== fieldExtensions) {
       editor.dispatch({ effects: configuration.reconfigure(fieldExtensions) })
     }
@@ -308,10 +311,12 @@ export function YamlField({
     // The portal mounts separately; move the live view only once its host exists.
     const editor = view.current!
     host.append(editor.dom)
+    editor.setTabFocusMode(false)
     editor.requestMeasure()
     return () => {
       if (view.current === editor && inlineHost.current) {
         inlineHost.current.append(editor.dom)
+        editor.setTabFocusMode(true)
         editor.requestMeasure()
       }
     }
@@ -329,7 +334,8 @@ export function YamlField({
         {validationMessage}
       </p>
       <p id={keyboardHelpId} className="sr-only">
-        Toggle Tab navigation with Ctrl+M (Shift+Option+M on Mac).
+        {expanded ? 'Tab indents by default.' : 'Tab moves focus by default.'} Switch modes with
+        Ctrl+M (Shift+Option+M on Mac).
       </p>
     </>
   )
@@ -347,7 +353,7 @@ export function YamlField({
           </label>
         )}
         <div className={`${editorHostCls} flex items-start ${readOnly ? '' : 'h-32'}`}>
-          {/* Keep Maximize in the tab order before Tab starts indenting in the editor. */}
+          {/* Keep Maximize reachable by Tab even when the editor uses Tab to indent. */}
           <Dialog.Trigger asChild>
             <button
               type="button"
