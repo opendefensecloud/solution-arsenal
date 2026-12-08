@@ -15,7 +15,7 @@ import { DetailHeader } from '@/components/ui/detail-header'
 import { StatGrid } from '@/components/ui/stat-grid'
 import { DetailSection } from '@/components/ui/detail-section'
 import { ConditionsTable } from '@/components/ui/conditions-table'
-import { YamlBlock } from '@/components/ui/yaml-block'
+import { YamlField, stringifyYaml } from '@/components/yaml-field'
 import type { Target } from '@/api/types'
 import { EditProfileDialog } from './edit-profile-dialog'
 import { DeleteProfileDialog } from './delete-profile-dialog'
@@ -217,7 +217,7 @@ export function ProfileDetailPage() {
 
       {hasData(profile.spec.userdata) && (
         <DetailSection title="User Data">
-          <YamlBlock value={profile.spec.userdata} />
+          <YamlField readOnly label="User Data" value={stringifyYaml(profile.spec.userdata)} />
         </DetailSection>
       )}
 

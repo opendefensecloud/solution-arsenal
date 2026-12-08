@@ -126,14 +126,8 @@ function buildErrorLines(state: EditorState) {
 const editorExtensions = [
   yaml(),
   lineNumbers(),
-  highlightActiveLine(),
   EditorView.lineWrapping,
-  indentOnInput(),
-  indentUnit.of(yamlIndent),
   indentGuides,
-  highlightErrorLines,
-  history(),
-  keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
   syntaxHighlighting(
     HighlightStyle.define([
       { tag: tags.propertyName, color: 'var(--color-primary)', fontWeight: '600' },
@@ -190,16 +184,14 @@ const iconButtonCls =
 export function YamlField({
   label,
   value,
+  readOnly = false,
   onChange,
   error,
   placeholder = 'key: value',
-}: {
-  label: string
-  value: string
-  onChange: (s: string) => void
-  error?: string
-  placeholder?: string
-}) {
+}: { label: string; value: string } & (
+  | { readOnly: true; onChange?: never; error?: never; placeholder?: never }
+  | { readOnly?: false; onChange: (s: string) => void; error?: string; placeholder?: string }
+)) {
   const [expanded, setExpanded] = useState(false)
   const [lintError, setLintError] = useState<string>()
   const labelId = useId()
@@ -211,15 +203,21 @@ export function YamlField({
   const view = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
   const lastValue = useRef(value)
-  const [{ configuration, extensions }] = useState(() => ({
-    configuration: new Compartment(),
-    extensions: [
-      editorExtensions,
+  const [configuration] = useState(() => new Compartment())
+  const modeExtensions = useMemo(() => {
+    if (readOnly) return [EditorState.readOnly.of(true), EditorView.editable.of(false)]
+    return [
+      highlightActiveLine(),
+      indentOnInput(),
+      indentUnit.of(yamlIndent),
+      highlightErrorLines,
+      history(),
+      keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of(({ docChanged, state }) => {
         if (!docChanged) return
         const text = state.doc.toString()
         lastValue.current = text
-        onChangeRef.current(text)
+        onChangeRef.current?.(text)
       }),
       linter(
         ({ state }) => {
@@ -255,10 +253,17 @@ export function YamlField({
         },
         { delay: 300 }
       ),
-    ],
-  }))
-  const fieldExtensions = useMemo(
-    () => [
+    ]
+  }, [readOnly])
+  const fieldExtensions = useMemo(() => {
+    if (readOnly) {
+      return [
+        modeExtensions,
+        EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
+      ]
+    }
+    return [
+      modeExtensions,
       editorPlaceholder(placeholder),
       EditorView.contentAttributes.of({
         // CodeMirror's contenteditable is not a labelable native form control.
@@ -267,9 +272,8 @@ export function YamlField({
         'aria-describedby': hasError ? `${errorId} ${keyboardHelpId}` : keyboardHelpId,
         ...(hasError ? { 'aria-invalid': 'true' } : {}),
       }),
-    ],
-    [placeholder, labelId, hasError, errorId, keyboardHelpId]
-  )
+    ]
+  }, [modeExtensions, readOnly, label, placeholder, labelId, hasError, errorId, keyboardHelpId])
 
   useLayoutEffect(() => {
     onChangeRef.current = onChange
@@ -282,14 +286,14 @@ export function YamlField({
       lastValue.current = value
       const state = EditorState.create({
         doc: value,
-        extensions: [extensions, configuration.of(fieldExtensions)],
+        extensions: [editorExtensions, configuration.of(fieldExtensions)],
       })
       if (editor) editor.setState(state)
       else view.current = new EditorView({ state, parent: inlineHost.current! })
     } else if (configuration.get(editor.state) !== fieldExtensions) {
       editor.dispatch({ effects: configuration.reconfigure(fieldExtensions) })
     }
-  }, [value, configuration, extensions, fieldExtensions])
+  }, [value, configuration, fieldExtensions])
 
   useLayoutEffect(
     () => () => {
@@ -315,7 +319,7 @@ export function YamlField({
 
   const maximize = `Maximize ${label}`
   const restore = `Restore ${label}`
-  const feedback = (
+  const feedback = !readOnly && (
     <>
       <p
         id={errorId}
@@ -333,21 +337,31 @@ export function YamlField({
   return (
     <Dialog.Root open={expanded} onOpenChange={setExpanded}>
       <div>
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <label
-            id={labelId}
-            className="text-xs font-medium text-muted-foreground"
-            onClick={() => view.current?.focus()}
-          >
-            {label}
-          </label>
+        <div className="mb-1 flex items-center gap-2">
+          {!readOnly && (
+            <label
+              id={labelId}
+              className="text-xs font-medium text-muted-foreground"
+              onClick={() => view.current?.focus()}
+            >
+              {label}
+            </label>
+          )}
           <Dialog.Trigger asChild>
-            <button type="button" className={iconButtonCls} aria-label={maximize} title={maximize}>
+            <button
+              type="button"
+              className={`${iconButtonCls} ml-auto`}
+              aria-label={maximize}
+              title={maximize}
+            >
               <Maximize2 className="h-4 w-4" aria-hidden="true" />
             </button>
           </Dialog.Trigger>
         </div>
-        <div ref={inlineHost} className={`${editorHostCls} h-32`} />
+        <div
+          ref={inlineHost}
+          className={`${editorHostCls} ${readOnly ? '[&_.cm-scroller]:max-h-64' : 'h-32'}`}
+        />
         {!expanded && feedback}
       </div>
 
