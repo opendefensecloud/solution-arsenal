@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3636,6 +3636,7 @@ Hold "Alt" / "Option" to enable pan &amp; zoom
 <li><strong>On successful completion</strong>: Deletes Job and config Secret.</li>
 <li><strong>On deletion</strong>: Owned resources (Job and config Secret) are garbage-collected by Kubernetes via owner references.</li>
 <li><strong>On failure</strong>: Config Secret is deleted after <code>spec.failedJobTTL</code> (default 1 hour). The Job is removed by Kubernetes via <code>TTLSecondsAfterFinished</code>.</li>
+<li><strong>On leftovers of an earlier RenderTask with the same name</strong>: Deletes the old Job (foreground, so its pods are gone first), then the old config Secret, and creates new ones. A Job or Secret not owned by a RenderTask of that name is left alone, the controller records a <code>NameConflict</code> event and retries.</li>
 </ul>
 <h2 id="controller-configuration">Controller Configuration<a class="headerlink" href="#controller-configuration" title="Permanent link">¶</a></h2>
 <p>Configuration of the controller is managed by the controller manager. The
