@@ -67,7 +67,7 @@ const (
 	ReasonPending                     = "Pending"
 	ReasonAllRendered                 = "AllRendered"
 
-	// Reasons for ConditionTypeBootstrapReady.
+	// Reasons for ConditionTypeBootstrapReady, besides ReasonPending.
 	ReasonFailed = "Failed"
 	ReasonReady  = "Ready"
 
@@ -337,6 +337,13 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 		if err := r.setResolvedBindings(ctx, target, nil); err != nil {
 			return ctrl.Result{}, err
+		}
+
+		// The bootstrap RenderTask is deleted below, so the condition would name a chart that is gone.
+		if apimeta.RemoveStatusCondition(&target.Status.Conditions, ConditionTypeBootstrapReady) {
+			if err := r.Status().Update(ctx, target); err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to remove Target status condition %s: %w", ConditionTypeBootstrapReady, err)
+			}
 		}
 
 		// Clean up any stale RenderTasks and RenderBindings left from prior reconciles.
@@ -649,19 +656,29 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	if needsNewBootstrap {
-		spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
-		if specErr != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
-		}
+		// An existing task is only adopted when it was built from the desired input,
+		// otherwise move on to the next version until one is free or matches.
+		for {
+			spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
+			if specErr != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
+			}
 
-		bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
-		bootstrapRT = &solarv1alpha1.RenderTask{
-			Name:      bootstrapRTName,
-			Namespace: target.Namespace,
-			Spec:      spec,
-		}
+			bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
+			bootstrapRT = &solarv1alpha1.RenderTask{
+				Name:      bootstrapRTName,
+				Namespace: target.Namespace,
+				Spec:      spec,
+			}
 
-		if err := r.Create(ctx, bootstrapRT); err != nil {
+			err := r.Create(ctx, bootstrapRT)
+			if err == nil {
+				log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
+				r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
+					"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
+
+				break
+			}
 			if !apierrors.IsAlreadyExists(err) {
 				return ctrl.Result{}, fmt.Errorf("failed to create bootstrap RenderTask: %w", err)
 			}
@@ -669,10 +686,10 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			if err := r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT); err != nil {
 				return ctrl.Result{}, fmt.Errorf("failed to get existing bootstrap RenderTask: %w", err)
 			}
-		} else {
-			log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
-			r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
-				"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
+			if apiequality.Semantic.DeepEqual(spec.RendererConfig.BootstrapConfig.Input, bootstrapRT.Spec.RendererConfig.BootstrapConfig.Input) {
+				break
+			}
+			bootstrapVersion++
 		}
 
 		// Persist the new bootstrapVersion in status
@@ -746,6 +763,11 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	// Still running
+	if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonPending,
+		"Waiting for bootstrap RenderTask "+bootstrapRTName+" to complete"); condErr != nil {
+		return ctrl.Result{}, condErr
+	}
+
 	return ctrl.Result{RequeueAfter: defaultRequeueTime}, nil
 }
 
