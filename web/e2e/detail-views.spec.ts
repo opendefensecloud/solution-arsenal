@@ -233,15 +233,18 @@ test.describe("YAML editor", () => {
     const label = "Userdata (YAML)";
     const editor = parent.getByRole("textbox", { name: label });
     const save = parent.getByRole("button", { name: "Save" });
+    const cancel = parent.getByRole("button", { name: "Cancel" });
 
     const maximize = parent.getByRole("button", { name: `Maximize ${label}` });
     await maximize.focus();
     await page.keyboard.press("Tab");
     await expect(editor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
     await maximize.click();
     const fullscreen = page.getByRole("dialog", { name: label });
     const expandedEditor = fullscreen.getByRole("textbox", { name: label });
-    await expect(expandedEditor).toHaveText("replicas: 2");
+    await expect(expandedEditor).toHaveText(/^replicas: 2$/);
     await expandedEditor.fill("replicas: [");
     await expect(fullscreen.getByRole("status")).toHaveText(/flow sequence/i);
     await fullscreen.getByRole("button", { name: `Restore ${label}` }).click();
@@ -253,9 +256,14 @@ test.describe("YAML editor", () => {
 
     await maximize.click();
     await expect(expandedEditor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(expandedEditor).toHaveText(/^  replicas: \[$/);
     await page.keyboard.press("Escape");
     await expect(fullscreen).toBeHidden();
     await expect(editor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("replicas: 3");
 

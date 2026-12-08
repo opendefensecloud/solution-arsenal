@@ -12,9 +12,11 @@ The web UI YAML editor is available in **Userdata** when you create or edit a ta
 
 `Mod` means `Ctrl` on Windows and Linux and `Command` on macOS. `Alt` means `Option` on macOS.
 
+In editable fields, `Tab` and `Shift+Tab` move focus inline by default and indent or outdent in fullscreen. Switching between inline and fullscreen resets the Tab mode.
+
 | Action | Shortcut |
 | --- | --- |
-| Indent / outdent | `Tab` / `Shift+Tab`, or `Mod+]` / `Mod+[` |
+| Indent / outdent | `Tab` / `Shift+Tab` in indentation mode, or `Mod+]` / `Mod+[` |
 | Switch Tab between indentation and focus navigation | `Ctrl+M` (`Shift+Option+M` on macOS) |
 | Insert an indented newline / a blank line below | `Enter` or `Shift+Enter` / `Mod+Enter` |
 | Undo / redo | `Mod+Z` / `Ctrl+Y` on Windows/Linux or `Command+Shift+Z` on macOS; Linux also supports `Ctrl+Shift+Z` |
