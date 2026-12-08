@@ -1,5 +1,5 @@
 ---
-title: "Rename `HydratedTarget` to `Bootstrap`"
+title: Rename HydratedTarget to Bootstrap
 weight: 8
 status: accepted
 date: 2026-04-02
