@@ -194,7 +194,7 @@ test.describe("resource detail views", () => {
 test.describe("YAML editor", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test("validates and saves YAML edited fullscreen", async ({ page }) => {
+  test("views and edits target userdata YAML", async ({ page }) => {
     await seedMocks(page);
 
     const patches: unknown[] = [];
@@ -212,6 +212,21 @@ test.describe("YAML editor", () => {
     );
 
     await page.goto(`/targets/${NS}/${TARGET.metadata.name}`);
+    const viewerLabel = "User Data";
+    await expect(page.getByRole("textbox", { name: viewerLabel })).toHaveText(
+      "replicas: 2",
+    );
+    await page.getByRole("button", { name: `Maximize ${viewerLabel}` }).click();
+    const viewerDialog = page.getByRole("dialog", { name: viewerLabel, exact: true });
+    const viewer = viewerDialog.getByRole("textbox", { name: viewerLabel });
+    await expect(viewer).toBeFocused();
+    await expect(viewer).toHaveAttribute("aria-readonly", "true");
+    await expect(viewer).toHaveAttribute("contenteditable", "false");
+    await viewer.press("x");
+    await expect(viewer).toHaveText("replicas: 2");
+    await viewerDialog.getByRole("button", { name: `Restore ${viewerLabel}` }).click();
+    await expect(viewerDialog).toBeHidden();
+
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const parent = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
     const label = "Userdata (YAML)";
