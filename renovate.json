@@ -105,7 +105,7 @@
   },
   "packageRules": [
     {
-      "description": "site/go.mod only pins the Hugo theme and holds no Go code: the go preset's go-version bump would run `go mod tidy` there, which drops the theme requirement and empties go.sum.",
+      "description": "site/go.mod only pins the Hugo theme and holds no Go code: the go preset's go-version bump would run `go mod tidy` there, which drops the theme requirement and empties go.sum. The theme is updated by hand, see docs/developer-guide/working-with-docs.md.",
       "matchFileNames": [
         "site/go.mod"
       ],

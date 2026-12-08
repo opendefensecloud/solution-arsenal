@@ -37,6 +37,18 @@ builds the published site with all versions into `site/public`, as CI does. It n
 - A file is included with a path relative to the page, as a code block with `{{%/* include-file "manifests/release.yaml" "yaml" */%}}`, or as Markdown without its `#` title with `{{%/* include-file "../../../charts/solar/README.md" */%}}`. A file outside `docs/` needs a mount in `site/hugo.toml`.
 - ADRs carry `status` and `date` in their front matter, shown at the top of the page.
 
+## Updating the theme
+
+Renovate leaves `site/go.mod` alone, so the [Hextra](https://github.com/imfing/hextra/releases) version is raised by hand:
+
+```shell
+cd site
+hugo mod get -u github.com/imfing/hextra
+hugo mod tidy
+```
+
+This updates `go.mod` and `go.sum` and drops the entries of the previous version. `make docs-build` then checks the site with the new version.
+
 ## Publishing
 
 The [Docs workflow](https://github.com/opendefensecloud/solution-arsenal/blob/main/.github/workflows/docs.yaml) builds the site on pull requests and publishes it to GitHub Pages on every push to `main` that changes the docs or their build, and on every published release:
