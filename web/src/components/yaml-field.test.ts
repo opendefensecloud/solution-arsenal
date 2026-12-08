@@ -28,9 +28,17 @@ describe('parseYaml', () => {
     const r = parseYaml('a: [1, 2')
     expect(r.ok).toBe(false)
   })
+})
 
-  it('round-trips a value back to YAML for editing', () => {
-    expect(parseYaml(stringifyYaml({ a: 1 }))).toEqual({ ok: true, value: { a: 1 } })
+describe('stringifyYaml', () => {
+  it('omits the final document newline', () => {
+    expect(stringifyYaml({ a: 1 })).toBe('a: 1')
+    expect(stringifyYaml(undefined)).toBe('')
+  })
+
+  it('keeps spaces before the final document newline', () => {
+    const value = { text: 'first\nlast  ' }
+    expect(parseYaml(stringifyYaml(value))).toEqual({ ok: true, value })
   })
 })
 
