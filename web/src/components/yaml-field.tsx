@@ -337,31 +337,32 @@ export function YamlField({
   return (
     <Dialog.Root open={expanded} onOpenChange={setExpanded}>
       <div>
-        <div className="mb-1 flex items-center gap-2">
-          {!readOnly && (
-            <label
-              id={labelId}
-              className="text-xs font-medium text-muted-foreground"
-              onClick={() => view.current?.focus()}
-            >
-              {label}
-            </label>
-          )}
+        {!readOnly && (
+          <label
+            id={labelId}
+            className="mb-1 block text-xs font-medium text-muted-foreground"
+            onClick={() => view.current?.focus()}
+          >
+            {label}
+          </label>
+        )}
+        <div className={`${editorHostCls} flex items-start ${readOnly ? '' : 'h-32'}`}>
+          {/* Keep Maximize in the tab order before Tab starts indenting in the editor. */}
           <Dialog.Trigger asChild>
             <button
               type="button"
-              className={`${iconButtonCls} ml-auto`}
+              className={`${iconButtonCls} order-last m-1`}
               aria-label={maximize}
               title={maximize}
             >
               <Maximize2 className="h-4 w-4" aria-hidden="true" />
             </button>
           </Dialog.Trigger>
+          <div
+            ref={inlineHost}
+            className={`min-w-0 flex-1 ${readOnly ? '[&_.cm-scroller]:max-h-64' : 'h-full'}`}
+          />
         </div>
-        <div
-          ref={inlineHost}
-          className={`${editorHostCls} ${readOnly ? '[&_.cm-scroller]:max-h-64' : 'h-32'}`}
-        />
         {!expanded && feedback}
       </div>
 
