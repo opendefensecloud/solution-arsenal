@@ -57,7 +57,7 @@ export function parseYaml(
 }
 
 export function stringifyYaml(value: unknown): string {
-  return value !== undefined ? stringify(value) : ''
+  return value !== undefined ? stringify(value).slice(0, -1) : ''
 }
 
 const yamlIndent = '  '
