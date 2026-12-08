@@ -226,6 +226,7 @@ test.describe("YAML editor", () => {
     await expect(viewer).toHaveText("replicas: 2");
     await viewerDialog.getByRole("button", { name: `Restore ${viewerLabel}` }).click();
     await expect(viewerDialog).toBeHidden();
+    await expect(page.getByRole("textbox", { name: viewerLabel })).toBeFocused();
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const parent = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
@@ -233,7 +234,8 @@ test.describe("YAML editor", () => {
     const editor = parent.getByRole("textbox", { name: label });
     const save = parent.getByRole("button", { name: "Save" });
 
-    await parent.getByRole("button", { name: `Maximize ${label}` }).click();
+    const maximize = parent.getByRole("button", { name: `Maximize ${label}` });
+    await maximize.click();
     const fullscreen = page.getByRole("dialog", { name: label });
     const expandedEditor = fullscreen.getByRole("textbox", { name: label });
     await expect(expandedEditor).toHaveText("replicas: 2");
@@ -241,11 +243,18 @@ test.describe("YAML editor", () => {
     await expect(fullscreen.getByRole("status")).toHaveText(/flow sequence/i);
     await fullscreen.getByRole("button", { name: `Restore ${label}` }).click();
     await expect(fullscreen).toBeHidden();
+    await expect(editor).toBeFocused();
     await save.click();
     await expect(editor).toHaveAccessibleDescription(/flow sequence/i);
     expect(patches).toEqual([]);
 
-    await editor.fill("replicas: 3");
+    await maximize.click();
+    await expect(expandedEditor).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(fullscreen).toBeHidden();
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("replicas: 3");
 
     await save.click();
     await expect(parent).toBeHidden();

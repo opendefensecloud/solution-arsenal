@@ -374,6 +374,10 @@ export function YamlField({
             event.preventDefault()
             view.current?.focus()
           }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            view.current?.focus()
+          }}
         >
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-lg font-semibold text-foreground">{label}</Dialog.Title>
