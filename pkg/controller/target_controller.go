@@ -691,32 +691,40 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			}
 			bootstrapVersion++
 		}
+	}
 
-		// Persist the new bootstrapVersion in status
-		if bootstrapVersion != target.Status.BootstrapVersion {
-			target.Status.BootstrapVersion = bootstrapVersion
-			if err := r.Status().Update(ctx, target); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to update Target bootstrapVersion: %w", err)
-			}
+	// Update target status from bootstrap RenderTask. The condition goes out in the same
+	// write as a new bootstrapVersion, so the old version's Ready is never read for the new one.
+	failed := apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobFailed)
+	succeeded := !failed && apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobSucceeded)
+	cond := metav1.Condition{
+		Type:               ConditionTypeBootstrapReady,
+		Status:             metav1.ConditionFalse,
+		ObservedGeneration: target.Generation,
+		Reason:             ReasonPending,
+		Message:            "Waiting for bootstrap RenderTask " + bootstrapRTName + " to complete",
+	}
+	switch {
+	case failed:
+		cond.Reason, cond.Message = ReasonFailed, "Bootstrap rendering failed"
+	case succeeded:
+		cond.Status, cond.Reason = metav1.ConditionTrue, ReasonReady
+		cond.Message = "Bootstrap rendered successfully: " + bootstrapRT.Status.ChartURL
+	}
+
+	versionChanged := bootstrapVersion != target.Status.BootstrapVersion
+	target.Status.BootstrapVersion = bootstrapVersion
+	if apimeta.SetStatusCondition(&target.Status.Conditions, cond) || versionChanged {
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to update Target bootstrap status: %w", err)
 		}
 	}
 
-	// Update target status from bootstrap RenderTask
-	if apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobFailed) {
-		if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonFailed,
-			"Bootstrap rendering failed"); condErr != nil {
-			return ctrl.Result{}, condErr
-		}
-
+	if failed {
 		return ctrl.Result{}, nil
 	}
 
-	if apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobSucceeded) {
-		if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionTrue, ReasonReady,
-			"Bootstrap rendered successfully: "+bootstrapRT.Status.ChartURL); condErr != nil {
-			return ctrl.Result{}, condErr
-		}
-
+	if succeeded {
 		// Ensure RenderArtifact + RenderBinding exist for the bootstrap chart.
 		bootstrapArtifactName := renderArtifactName(target.Namespace, bootstrapRT.Spec.BaseURL, bootstrapRT.Spec.Repository, bootstrapRT.Spec.Tag)
 		bootstrapBindingName := renderBindingName(bootstrapArtifactName, target.Name)
@@ -763,11 +771,6 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	// Still running
-	if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonPending,
-		"Waiting for bootstrap RenderTask "+bootstrapRTName+" to complete"); condErr != nil {
-		return ctrl.Result{}, condErr
-	}
-
 	return ctrl.Result{RequeueAfter: defaultRequeueTime}, nil
 }
 

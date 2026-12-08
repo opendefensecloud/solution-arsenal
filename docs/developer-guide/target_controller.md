@@ -90,7 +90,8 @@ stateDiagram-v2
 | `BootstrapReady`     | `False` | `Failed`                     | Bootstrap RenderTask failed                                         |
 | `BootstrapReady`     | `False` | `Pending`                    | Bootstrap RenderTask for the current `bootstrapVersion` is running  |
 
-`BootstrapReady` is removed when the Target has no ReleaseBindings, as its bootstrap RenderTask is deleted then.
+A reconcile that finds no ReleaseBindings deletes the bootstrap RenderTask and removes `BootstrapReady`. A reconcile that
+stops earlier, e.g. on an unresolved Registry, leaves both in place.
 
 When ReleaseBindings in other namespaces point at the Target but no ReferenceGrant in its namespace authorizes them, the
 `ReleasesResolved` message (every reason) and the `ReleasesRendered`/`NoReleaseBindings` message end with
