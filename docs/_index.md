@@ -2,9 +2,6 @@
 title: Solution Arsenal
 ---
 
-[![Build status](https://github.com/opendefensecloud/solution-arsenal/actions/workflows/golang.yaml/badge.svg)](https://github.com/opendefensecloud/solution-arsenal/actions/workflows/golang.yaml)
-[![Coverage Status](https://coveralls.io/repos/github/opendefensecloud/solution-arsenal/badge.svg?branch=main)](https://coveralls.io/github/opendefensecloud/solution-arsenal?branch=main)
-
 ## What is Solution Arsenal (SolAr)?
 
 Solution Arsenal (SolAr) is an application catalog based on Open Component Model packages ([ocm.software](https://ocm.software)) and fleet rollout management for these solutions onto Kubernetes Clusters.
