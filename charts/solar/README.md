@@ -439,7 +439,7 @@ Contributions are welcome! Please see the [Contributing Guide](https://github.co
 
 | Name | Email | URL |
 | ---- | ------ | --- |
-| ODD Team | <odd@opendefense.cloud> |  |
+| ODD Team | <team-odd@opendefense.cloud> |  |
 
 ## License
 
