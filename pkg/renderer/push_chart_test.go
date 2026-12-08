@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
@@ -292,6 +293,57 @@ var _ = Describe("PushChart", func() {
 			Expect(result).NotTo(BeNil())
 			Expect(result.Ref).NotTo(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("PushChart reproducibility", func() {
+	// GC deletes a release chart tag, and the same inputs render it again under
+	// the same tag. That push must not put other content under the tag.
+	It("should push the same digest when the same inputs are rendered again", func() {
+		config := solarv1alpha1.ReleaseConfig{
+			Chart: solarv1alpha1.ChartConfig{
+				Name:        "repro-chart",
+				Description: "Reproducible Chart",
+				Version:     "1.0.0",
+				AppVersion:  "1.0.0",
+			},
+			Input: solarv1alpha1.ReleaseInput{
+				Component: solarv1alpha1.ReleaseComponent{Name: "my-component"},
+				Resources: map[string]solarv1alpha1.ResolvedResourceAccess{
+					"resource1": {Repository: "oci://registry.example.com/res1", Tag: "v2.0.0"},
+					"resource2": {Repository: "oci://registry.example.com/res2", Tag: "v3.0.0"},
+				},
+			},
+			Values: runtime.RawExtension{Raw: []byte(`{"replicas": 3}`)},
+		}
+
+		renderAndPush := func() string {
+			srv := httptest.NewServer(testregistry.New().HandleFunc())
+			defer srv.Close()
+			host := fmt.Sprintf("localhost:%d", srv.Listener.Addr().(*net.TCPAddr).Port)
+
+			rendered, err := RenderRelease(GinkgoT().Context(), config, nil, "")
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = rendered.Close() }()
+
+			_, err = PushChart(rendered, PushOptions{
+				Reference:     "oci://" + host + "/repro-chart:1.0.0",
+				ClientOptions: []registry.ClientOption{registry.ClientOptPlainHTTP()},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			ref, err := name.ParseReference(host+"/repro-chart:1.0.0", name.Insecure)
+			Expect(err).NotTo(HaveOccurred())
+			desc, err := remote.Head(ref, remote.WithContext(GinkgoT().Context()))
+			Expect(err).NotTo(HaveOccurred())
+
+			return desc.Digest.String()
+		}
+
+		first := renderAndPush()
+		// Timestamps in the archive and the manifest have a resolution of one second.
+		time.Sleep(1100 * time.Millisecond)
+		Expect(renderAndPush()).To(Equal(first))
 	})
 })
 
