@@ -5,7 +5,7 @@ The web UI YAML editor is available in **Userdata** when you create or edit a ta
 ## Features
 
 - **Editing:** Theme-aware YAML syntax highlighting, line numbers, active-line highlighting, line wrapping, and two-space indentation with visual guides.
-- **Fullscreen:** **Maximize** expands the field. **Restore** or `Esc` returns it inline without losing your draft, selection, or undo history. There is no dedicated maximize shortcut; focus **Maximize** and press `Enter` or `Space`.
+- **Fullscreen:** **Maximize** expands the field. **Restore** or `Esc` returns the field and keyboard focus inline without losing your draft, selection, or undo history. There is no dedicated maximize shortcut; focus **Maximize** and press `Enter` or `Space`.
 - **Validation:** Errors appear as you type. When a syntax error has a location, the editor underlines it and highlights its line. Assistive technology announces the error message. Invalid YAML blocks submission. The editor accepts JSON and treats blank optional fields as unset. On submission, the release form also checks that the anti-affinity selector has the shape of a Kubernetes label selector.
 
 ## Keyboard Shortcuts
