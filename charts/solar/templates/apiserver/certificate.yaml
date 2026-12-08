@@ -12,7 +12,11 @@ spec:
     - {{ include "solar.apiserver.serviceName" . }}.{{ include "solar.namespace" . }}.svc.cluster.local
   issuerRef:
     kind: {{ .Values.certManager.issuer.kind }}
+    {{- if .Values.certManager.issuer.create }}
     name: {{ include "solar.certManager.issuerName" . }}
+    {{- else }}
+    name: {{ required "certManager.issuer.name is required when certManager.issuer.create=false" .Values.certManager.issuer.name }}
+    {{- end }}
   secretName: {{ include "solar.certManager.certificateSecretName" . }}
   duration: {{ .Values.certManager.certificate.duration }}
   renewBefore: {{ .Values.certManager.certificate.renewBefore }}

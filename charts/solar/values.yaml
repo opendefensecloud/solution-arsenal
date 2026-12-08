@@ -4,7 +4,7 @@
 
 # -- Global settings that can be shared with subcharts
 global:
-  # -- Global image pull secrets
+  # -- Global image pull secrets, merged with each component's own `imagePullSecrets`.
   imagePullSecrets: []
   # -- Global storage class for persistent volumes
   storageClass: ""

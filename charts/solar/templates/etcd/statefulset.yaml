@@ -85,6 +85,11 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if not .Values.etcd.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
       terminationGracePeriodSeconds: 10
   {{- if .Values.etcd.persistence.enabled }}
   volumeClaimTemplates:
@@ -109,9 +114,5 @@ spec:
         resources:
           requests:
             storage: {{ .Values.etcd.persistence.size }}
-  {{- else }}
-  volumes:
-    - name: data
-      emptyDir: {}
   {{- end }}
 {{- end }}

@@ -385,7 +385,7 @@ helm uninstall solar --namespace solar-system
 | etcd.tolerations | list | `[]` | Tolerations for pod assignment |
 | fullnameOverride | string | `""` | Override the full name of the chart |
 | global | object | `{"imagePullSecrets":[],"storageClass":""}` | Global settings that can be shared with subcharts |
-| global.imagePullSecrets | list | `[]` | Global image pull secrets |
+| global.imagePullSecrets | list | `[]` | Global image pull secrets, merged with each component's own `imagePullSecrets`. |
 | global.storageClass | string | `""` | Global storage class for persistent volumes |
 | nameOverride | string | `""` | Override the name of the chart |
 | namespaceOverride | string | `""` | Override the namespace to install into |
