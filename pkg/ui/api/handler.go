@@ -563,6 +563,10 @@ func (h *Handler) HandleSSE() http.HandlerFunc {
 			go func(ctx context.Context) {
 				watcher, err := client.Resource(gvr).Namespace(namespace).Watch(ctx, watchOptions())
 				if err != nil {
+					// The client disconnected before the watch was established.
+					if ctx.Err() != nil {
+						return
+					}
 					h.log.Error(err, "failed to watch", "resource", resourceName)
 
 					return
