@@ -70,6 +70,10 @@ Discovery pins the chart Flux pulls by digest where it can, so an overwritten ch
 
 The chart tag includes a hash of the component reference and the resource references (repository, tag, insecure flag), so a ComponentVersion whose pins or resource locations change gets its release charts rendered again instead of hitting the renderer's "already pushed" shortcut.
 
+The same render inputs give the same chart digest, also when a tag is pushed again after garbage collection deleted it. For that, every pushed chart carries a fixed timestamp: the files in its archive and the creation time of its OCI manifest are set to `1970-01-01T00:00:00Z`. A chart dated 1970 in the registry is intended.
+
+This holds only as long as the [values template](../user-guide/helm-values-templating.md) is deterministic. A template that calls sprig functions like `randAlphaNum`, `uuidv4`, `now` or `genCA` renders different values on every render, and with them a different digest.
+
 ## Stage 2: Bootstrap RenderTask
 
 Once all release RenderTasks have succeeded, the Target controller creates a bootstrap RenderTask (`render-tgt-<target>-<version>`). This bundles all rendered release charts into a single bootstrap Helm chart.
@@ -85,7 +89,7 @@ Each release is keyed in the bootstrap input by its **`uniqueName`** — the sam
 
 ### Bootstrap Versioning
 
-The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes.
+The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes. It is also incremented when the last ReleaseBinding is removed, so a version is never rendered twice (see [Removing the last ReleaseBinding](./target_controller.md#removing-the-last-releasebinding)).
 
 ## HelmRelease Hierarchy
 
