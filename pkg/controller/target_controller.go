@@ -339,12 +339,27 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, err
 		}
 
-		// The bootstrap RenderTask is deleted below, so the condition would name a chart that is gone.
-		// The version moves on with it: a re-bind must not reuse a tag that may still be in the registry.
-		if apimeta.RemoveStatusCondition(&target.Status.Conditions, ConditionTypeBootstrapReady) {
-			target.Status.BootstrapVersion++
+		// The bootstrap RenderTasks are deleted below, so the condition would name a chart that is gone.
+		// The version moves past all of them first: a re-bind must not reuse a tag that may still be
+		// in the registry. Read live, a task whose version never reached status may not be cached yet.
+		nextVersion := target.Status.BootstrapVersion
+		for {
+			err := r.APIReader.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, nextVersion), Namespace: target.Namespace},
+				&solarv1alpha1.RenderTask{})
+			if apierrors.IsNotFound(err) {
+				break
+			}
+			if err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to get bootstrap RenderTask: %w", err)
+			}
+			nextVersion++
+		}
+
+		versionChanged := nextVersion != target.Status.BootstrapVersion
+		target.Status.BootstrapVersion = nextVersion
+		if apimeta.RemoveStatusCondition(&target.Status.Conditions, ConditionTypeBootstrapReady) || versionChanged {
 			if err := r.Status().Update(ctx, target); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to remove Target status condition %s: %w", ConditionTypeBootstrapReady, err)
+				return ctrl.Result{}, fmt.Errorf("failed to reset Target bootstrap status: %w", err)
 			}
 		}
 

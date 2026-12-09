@@ -940,7 +940,7 @@ var _ = Describe("TargetController", Ordered, func() {
 		})
 
 		It("should not adopt an existing bootstrap RenderTask built from another input", func() {
-			target, _ := setupBootstrap("test-bs-adopt")
+			target, binding := setupBootstrap("test-bs-adopt")
 
 			rt0 := &solarv1alpha1.RenderTask{}
 			Eventually(func() error {
@@ -963,6 +963,19 @@ var _ = Describe("TargetController", Ordered, func() {
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
 				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A leftover v3 that never reached status: unbinding must move the version past it too.
+			stale = &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
+			stale.Name = targetRenderTaskName(target.Name, 3)
+			stale.Namespace = ns.Name
+			Expect(k8sClient.Create(ctx, stale)).To(Succeed())
+
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(4)))
 			}, eventuallyTimeout).Should(Succeed())
 		})
 	})
