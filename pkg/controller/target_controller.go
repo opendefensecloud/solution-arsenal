@@ -69,7 +69,7 @@ const (
 	ReasonAllRendered                 = "AllRendered"
 	ReasonBindingsNotGranted          = "BindingsNotGranted"
 
-	// Reasons for ConditionTypeBootstrapReady.
+	// Reasons for ConditionTypeBootstrapReady, besides ReasonPending.
 	ReasonFailed = "Failed"
 	ReasonReady  = "Ready"
 
@@ -79,6 +79,9 @@ const (
 	// no ReleaseBindings before its empty bootstrap is published. It covers bindings
 	// that are deleted and recreated, e.g. by a Profile re-apply.
 	defaultUnboundGracePeriod = 2 * time.Minute
+
+	// bootstrapTagFormat turns a bootstrapVersion into the chart tag of its RenderTask, and back.
+	bootstrapTagFormat = "v0.0.%d"
 )
 
 var ErrReleaseNotRenderedYet = errors.New("release is not rendered yet")
@@ -151,8 +154,7 @@ type TargetReconciler struct {
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets/finalizers,verbs=update
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=registries,verbs=get;list;watch;update;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=registries/finalizers,verbs=update
+//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=registries,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releasebindings,verbs=get;list;watch;delete
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=registrybindings,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases,verbs=get;list;watch
@@ -206,23 +208,6 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// A ReleaseBinding without its Target is obsolete, so delete all that reference it.
 		if err := r.deleteReleaseBindings(ctx, target); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to delete ReleaseBindings: %w", err)
-		}
-
-		// Remove protection finalizer from Registry if no other Target or RegistryBinding references it.
-		registryNamespace := target.Namespace
-		if target.Spec.RenderRegistryRef.Namespace != "" {
-			registryNamespace = target.Spec.RenderRegistryRef.Namespace
-		}
-
-		if target.Spec.RenderRegistryRef.Name != "" {
-			registry := &solarv1alpha1.Registry{}
-			if err := r.Get(ctx, client.ObjectKey{Name: target.Spec.RenderRegistryRef.Name, Namespace: registryNamespace}, registry); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("failed to get Registry for finalizer cleanup: %w", err)
-				}
-			} else if err := r.removeRegistryRefFinalizer(ctx, target, registry); err != nil {
-				return ctrl.Result{}, err
-			}
 		}
 
 		// Remove finalizer
@@ -302,16 +287,6 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 
 		return ctrl.Result{}, fmt.Errorf("failed to get Registry: %w", err)
-	}
-
-	// Protect Registry from deletion while this Target references it, regardless of
-	// whether SolarSecretRef is configured — the Target still references this Registry.
-	if !slices.Contains(registry.Finalizers, registryRefFinalizer) {
-		latest := registry.DeepCopy()
-		latest.Finalizers = append(latest.Finalizers, registryRefFinalizer)
-		if err := r.Patch(ctx, latest, client.MergeFromWithOptions(registry, client.MergeFromWithOptimisticLock{})); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to add protection finalizer to Registry: %w", err)
-		}
 	}
 
 	if registry.Spec.SolarSecretRef == nil {
@@ -710,19 +685,29 @@ func (r *TargetReconciler) reconcileBootstrap(ctx context.Context, target *solar
 	}
 
 	if needsNewBootstrap {
-		spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
-		if specErr != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
-		}
+		// An existing task is only adopted when it was built from the desired input,
+		// otherwise move on to the next version until one is free or matches.
+		for {
+			spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
+			if specErr != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
+			}
 
-		bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
-		bootstrapRT = &solarv1alpha1.RenderTask{
-			Name:      bootstrapRTName,
-			Namespace: target.Namespace,
-			Spec:      spec,
-		}
+			bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
+			bootstrapRT = &solarv1alpha1.RenderTask{
+				Name:      bootstrapRTName,
+				Namespace: target.Namespace,
+				Spec:      spec,
+			}
 
-		if err := r.Create(ctx, bootstrapRT); err != nil {
+			err := r.Create(ctx, bootstrapRT)
+			if err == nil {
+				log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
+				r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
+					"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
+
+				break
+			}
 			if !apierrors.IsAlreadyExists(err) {
 				return ctrl.Result{}, fmt.Errorf("failed to create bootstrap RenderTask: %w", err)
 			}
@@ -730,37 +715,45 @@ func (r *TargetReconciler) reconcileBootstrap(ctx context.Context, target *solar
 			if err := r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT); err != nil {
 				return ctrl.Result{}, fmt.Errorf("failed to get existing bootstrap RenderTask: %w", err)
 			}
-		} else {
-			log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
-			r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
-				"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
-		}
-
-		// Persist the new bootstrapVersion in status
-		if bootstrapVersion != target.Status.BootstrapVersion {
-			target.Status.BootstrapVersion = bootstrapVersion
-			if err := r.Status().Update(ctx, target); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to update Target bootstrapVersion: %w", err)
+			if apiequality.Semantic.DeepEqual(spec.RendererConfig.BootstrapConfig.Input, bootstrapRT.Spec.RendererConfig.BootstrapConfig.Input) {
+				break
 			}
+			bootstrapVersion++
 		}
 	}
 
-	// Update target status from bootstrap RenderTask
-	if apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobFailed) {
-		if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonFailed,
-			"Bootstrap rendering failed"); condErr != nil {
-			return ctrl.Result{}, condErr
-		}
+	// Update target status from bootstrap RenderTask. The condition goes out in the same
+	// write as a new bootstrapVersion, so the old version's Ready is never read for the new one.
+	failed := apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobFailed)
+	succeeded := !failed && apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobSucceeded)
+	cond := metav1.Condition{
+		Type:               ConditionTypeBootstrapReady,
+		Status:             metav1.ConditionFalse,
+		ObservedGeneration: target.Generation,
+		Reason:             ReasonPending,
+		Message:            "Waiting for bootstrap RenderTask " + bootstrapRTName + " to complete",
+	}
+	switch {
+	case failed:
+		cond.Reason, cond.Message = ReasonFailed, "Bootstrap rendering failed"
+	case succeeded:
+		cond.Status, cond.Reason = metav1.ConditionTrue, ReasonReady
+		cond.Message = "Bootstrap rendered successfully: " + bootstrapRT.Status.ChartURL
+	}
 
+	versionChanged := bootstrapVersion != target.Status.BootstrapVersion
+	target.Status.BootstrapVersion = bootstrapVersion
+	if apimeta.SetStatusCondition(&target.Status.Conditions, cond) || versionChanged {
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to update Target bootstrap status: %w", err)
+		}
+	}
+
+	if failed {
 		return ctrl.Result{}, nil
 	}
 
-	if apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobSucceeded) {
-		if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionTrue, ReasonReady,
-			"Bootstrap rendered successfully: "+bootstrapRT.Status.ChartURL); condErr != nil {
-			return ctrl.Result{}, condErr
-		}
-
+	if succeeded {
 		// Ensure RenderArtifact + RenderBinding exist for the bootstrap chart.
 		bootstrapArtifactName := renderArtifactName(target.Namespace, bootstrapRT.Spec.BaseURL, bootstrapRT.Spec.Repository, bootstrapRT.Spec.Tag)
 		bootstrapBindingName := renderBindingName(bootstrapArtifactName, target.Name)
@@ -1206,18 +1199,37 @@ func (r *TargetReconciler) reconcileUnbound(ctx context.Context, target *solarv1
 	return r.reconcileBootstrap(ctx, target, nil, registry, signingKey)
 }
 
-// retireBootstrapVersion moves status.bootstrapVersion past the current bootstrap before
-// its RenderTask is deleted. GC then removes the version's tag, and rendering it again
-// would push different content under a tag that was already published.
+// retireBootstrapVersion moves status.bootstrapVersion past every bootstrap RenderTask of the
+// Target before they are deleted, and removes BootstrapReady, which would name a chart that is
+// gone. GC then removes the tags, and rendering one again would push different content under a
+// tag that was already published. Listed live, a task whose version never reached status may
+// not be cached yet.
 func (r *TargetReconciler) retireBootstrapVersion(ctx context.Context, target *solarv1alpha1.Target) error {
-	key := client.ObjectKey{Name: targetRenderTaskName(target.Name, target.Status.BootstrapVersion), Namespace: target.Namespace}
-	if err := r.APIReader.Get(ctx, key, &solarv1alpha1.RenderTask{}); err != nil {
-		return client.IgnoreNotFound(err)
+	rtList := &solarv1alpha1.RenderTaskList{}
+	if err := r.APIReader.List(ctx, rtList, client.InNamespace(target.Namespace)); err != nil {
+		return fmt.Errorf("failed to list RenderTasks: %w", err)
 	}
 
-	target.Status.BootstrapVersion++
-	if err := r.Status().Update(ctx, target); err != nil {
-		return fmt.Errorf("failed to update Target bootstrapVersion: %w", err)
+	nextVersion := target.Status.BootstrapVersion
+	for i := range rtList.Items {
+		spec := &rtList.Items[i].Spec
+		if spec.Type != solarv1alpha1.RendererConfigTypeBootstrap || spec.OwnerKind != "Target" ||
+			spec.OwnerName != target.Name || spec.OwnerNamespace != target.Namespace {
+			continue
+		}
+
+		var version int64
+		if _, err := fmt.Sscanf(spec.Tag, bootstrapTagFormat, &version); err == nil && version >= nextVersion {
+			nextVersion = version + 1
+		}
+	}
+
+	versionChanged := nextVersion != target.Status.BootstrapVersion
+	target.Status.BootstrapVersion = nextVersion
+	if apimeta.RemoveStatusCondition(&target.Status.Conditions, ConditionTypeBootstrapReady) || versionChanged {
+		if err := r.Status().Update(ctx, target); err != nil {
+			return fmt.Errorf("failed to reset Target bootstrap status: %w", err)
+		}
 	}
 
 	return nil
@@ -1513,7 +1525,7 @@ func (r *TargetReconciler) computeBootstrapRenderTaskSpec(target *solarv1alpha1.
 
 	chartName := fmt.Sprintf("bootstrap-%s", target.Name)
 	repo := fmt.Sprintf("%s/%s", target.Namespace, chartName)
-	tag := fmt.Sprintf("v0.0.%d", bootstrapVersion)
+	tag := fmt.Sprintf(bootstrapTagFormat, bootstrapVersion)
 
 	var signingKeyRef *corev1.LocalObjectReference
 	if signingKey != nil {
@@ -2080,10 +2092,4 @@ func (r *TargetReconciler) mapReleaseBindingToTarget(_ context.Context, obj clie
 			Namespace: targetNs,
 		},
 	}
-}
-
-// removeRegistryRefFinalizer removes registryRefFinalizer from registry when no other active
-// Target or RegistryBinding (excluding the deleting Target) still references it.
-func (r *TargetReconciler) removeRegistryRefFinalizer(ctx context.Context, deletingTarget *solarv1alpha1.Target, registry *solarv1alpha1.Registry) error {
-	return removeRegistryRefFinalizer(ctx, r.Client, deletingTarget, nil, registry)
 }

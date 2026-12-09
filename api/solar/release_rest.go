@@ -8,9 +8,11 @@ import (
 
 	"go.opendefense.cloud/kit/apiserver/resource"
 	"go.opendefense.cloud/kit/apiserver/rest"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	apimachineryvalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/duration"
@@ -57,10 +59,12 @@ func (o *Release) CopyStatusTo(obj runtime.Object) {
 func (o *Release) PrepareForUpdate(ctx context.Context, old runtime.Object) {
 	or := old.(*Release)
 	incrementGenerationIfNotEqual(o, o.Spec, or.Spec)
+	keepFinalizer(o, or, ReleaseProtectionFinalizer)
 }
 
 func (o *Release) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
+	ensureFinalizer(o, ReleaseProtectionFinalizer)
 	o.Status = ReleaseStatus{}
 }
 
@@ -86,7 +90,7 @@ func (o *Release) ConvertToTable(ctx context.Context, tableOptions runtime.Objec
 }
 
 func (o *Release) Validate(ctx context.Context) field.ErrorList {
-	return validateRelease(o)
+	return append(validateRelease(o), validateAntiAffinity(o)...)
 }
 
 // ValidateName enforces an RFC 1123 label (≤63 chars, no dots) instead of the
@@ -101,6 +105,11 @@ func (o *Release) ValidateUpdate(ctx context.Context, old runtime.Object) field.
 	or := old.(*Release)
 	if o.Spec.UniqueName != or.Spec.UniqueName {
 		errors = append(errors, field.Forbidden(field.NewPath("spec").Child("uniqueName"), "uniqueName is immutable"))
+	}
+	// A Release stored before the selector was validated stays updatable: only
+	// a changed selector is checked.
+	if !apiequality.Semantic.DeepEqual(o.Spec.AntiAffinity, or.Spec.AntiAffinity) {
+		errors = append(errors, validateAntiAffinity(o)...)
 	}
 
 	return errors
@@ -128,6 +137,34 @@ func validateRelease(o *Release) field.ErrorList {
 	}
 
 	return errors
+}
+
+// validateAntiAffinity rejects a selector the release resolver could not parse.
+func validateAntiAffinity(o *Release) field.ErrorList {
+	sel := o.Spec.AntiAffinity
+	if sel == nil {
+		return nil
+	}
+
+	path := field.NewPath("spec").Child("antiAffinity")
+	// An empty selector matches every Release. On a Target it would either push
+	// all other Releases out or be filtered itself, depending on priority.
+	if len(sel.MatchLabels) == 0 && len(sel.MatchExpressions) == 0 {
+		return field.ErrorList{field.Invalid(path, "{}", "an empty selector matches every other Release; leave antiAffinity out for no exclusion")}
+	}
+
+	errs := metav1validation.ValidateLabelSelector(sel, metav1validation.LabelSelectorValidationOptions{}, path)
+	if len(errs) > 0 {
+		return errs
+	}
+
+	// The resolver parses with LabelSelectorAsSelector. Asking it as well catches
+	// anything the two disagree on.
+	if _, err := metav1.LabelSelectorAsSelector(sel); err != nil {
+		return field.ErrorList{field.Invalid(path, sel, err.Error())}
+	}
+
+	return nil
 }
 
 // invalidName reports each message a name validator returns for value.

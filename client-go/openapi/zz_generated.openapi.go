@@ -2286,7 +2286,7 @@ func schema_solar_api_solar_v1alpha1_ReleaseSpec(ref common.ReferenceCallback) c
 					},
 					"antiAffinity": {
 						SchemaProps: spec.SchemaProps{
-							Description: "AntiAffinity defines exclusion rules. If another Release matching this label selector is already bound to the same Target, this Release should not be deployed there (or a conflict condition should be raised).",
+							Description: "AntiAffinity excludes this Release from a Target that also gets a Release whose labels match the selector. The rule works in both directions: of two conflicting Releases the one with the higher Priority is deployed, and the other is filtered, which shows in the Target's status. An empty selector is rejected; leave the field out for no exclusion. Two Releases of the same component are handled by UniqueName instead.",
 							Ref:         ref(metav1.LabelSelector{}.OpenAPIModelName()),
 						},
 					},

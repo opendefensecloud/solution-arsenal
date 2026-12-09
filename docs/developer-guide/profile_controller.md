@@ -35,29 +35,21 @@ flowchart TD
 
     RB1 -->|binds Target A to| Rel
     RB2 -->|binds Target B to| Rel
-    Ctrl -->|adds/removes release-ref| Rel
 ```
 
 ## Finalizers
 
-The Profile controller manages two finalizers:
-
 | Finalizer | On resource | Purpose |
 |---|---|---|
 | `solar.opendefense.cloud/profile-finalizer` | Profile | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-| `solar.opendefense.cloud/release-ref` | Release | Prevents deletion of the referenced Release while any Profile or ReleaseBinding references it |
 
-On deletion, the controller follows this sequence to ensure the Release is never left unprotected while bindings that reference it still exist:
+On deletion, the controller:
 
 1. Explicitly deletes any owned ReleaseBindings that have not yet been deleted.
 2. Blocks (returns without removing finalizers) until every owned ReleaseBinding is fully gone from the API. The `Owns()` watch re-triggers the reconcile as each binding is removed.
-3. Once all owned bindings are gone, checks whether any other active Profile or ReleaseBinding still references the same Release.
-4. If none remain, removes `solar.opendefense.cloud/release-ref` from the Release.
-5. Removes `solar.opendefense.cloud/profile-finalizer` from the Profile, allowing it to be garbage-collected.
+3. Removes `solar.opendefense.cloud/profile-finalizer` from the Profile, allowing it to be garbage-collected.
 
-Outside deletion, every reconcile also removes `solar.opendefense.cloud/release-ref` from other Releases in the namespace that no other Profile and no ReleaseBinding references anymore, for example the previous Release after a `releaseRef` change. Profiles and ReleaseBindings that are being deleted still count as references here, so the Release stays protected until they are fully gone.
-
-Note: `solar.opendefense.cloud/release-ref` is a shared finalizer — both the Profile controller and the ReleaseBinding controller place it on a Release. The reference count check always considers both Profiles and ReleaseBindings before removing it.
+The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists. The Profile controller does not handle that itself, see [Deletion protection](./deletion-protection.md).
 
 ### Operational risk: Profile stuck in Terminating
 

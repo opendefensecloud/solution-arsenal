@@ -274,6 +274,42 @@ verify_dedup() {
     log "second run created no new ArtifactWorkflows (${after} total)"
 }
 
+# Releases, renders and bootstraps ocm-demo from the destination catalog.
+# demo-app.sh pins its own kubectl context, so this is single-cluster only.
+verify_dest_deploy() {
+    [[ "${DEST_CONTEXT}" == "kind-${KIND_CLUSTER}" ]] \
+        || fail "deploying from the destination needs DEST_CONTEXT=kind-${KIND_CLUSTER}, got ${DEST_CONTEXT}"
+    info "DEPLOYING FROM THE DESTINATION CATALOG (${DEST_NS}):"
+    kubectl_dest apply -n "${DEST_NS}" -f "${REPO_ROOT}/test/fixtures/e2e/zot-deploy-auth.yaml"
+
+    # The kind node pulls the images itself and cannot resolve cluster DNS names.
+    local host="${DST_REMOTE_URL%:*}" ip node
+    ip="$(kubectl_dest get service zot-deploy -n "${REG_NS}" -o jsonpath='{.spec.clusterIP}')"
+    for node in $("${KIND}" get nodes --name "${KIND_CLUSTER}"); do
+        "${DOCKER}" exec "${node}" sh -c "grep -q ' ${host}\$' /etc/hosts || echo '${ip} ${host}' >> /etc/hosts"
+    done
+    local app_ns=demo
+    (
+        cd "${REPO_ROOT}" || exit 1
+        NS="${DEST_NS}" APP_NS="${app_ns}" DISCOVERY_REGISTRY=zot-deploy-scan KIND_CLUSTER_DEV="${KIND_CLUSTER}" \
+            KUBECTL="${KUBECTL}" YQ="${YQ}" bash hack/demo/demo-app.sh
+    )
+
+    # demo-app.sh only waits for the bootstrap, the demo workload itself can still fail.
+    wait_for "demo workload running in ${app_ns}" demo_pods_ready "${app_ns}"
+    local foreign
+    foreign="$(kubectl_dest get pods -n "${app_ns}" -o json \
+        | jq -r --arg dst "${DST_REMOTE_URL}/" \
+            '.items[].spec.containers[].image | select(startswith($dst) | not)')"
+    [[ -z "${foreign}" ]] || fail "demo workload pulls images not served by ${DST_REMOTE_URL}: ${foreign}"
+}
+
+# demo_pods_ready <namespace>
+demo_pods_ready() {
+    kubectl_dest get pods -n "$1" -o json | jq -e \
+        '.items | length > 0 and all(.[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' >/dev/null
+}
+
 cmd_test() {
     verify_referenced_secrets
     push_ocm_package
@@ -284,5 +320,6 @@ cmd_test() {
     verify_multi_registry_transfers
     verify_dest_discovery
     verify_dedup
+    verify_dest_deploy
     summary
 }
