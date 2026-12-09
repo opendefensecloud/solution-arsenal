@@ -207,7 +207,14 @@ var _ = Describe("TargetController signing key", func() {
 		}, eventuallyTimeout).Should(Succeed())
 	}
 
-	getBootstrapRT := func(g Gomega, target string, version int64) *solarv1alpha1.RenderTask {
+	// getBootstrapRT returns the Target's current bootstrap RenderTask, once
+	// its version is above the given one (0: the first render).
+	getBootstrapRT := func(g Gomega, target string, above int64) *solarv1alpha1.RenderTask {
+		t := &solarv1alpha1.Target{}
+		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: target}, t)).To(Succeed())
+		version := t.Status.BootstrapVersion
+		g.Expect(version).To(BeNumerically(">", above))
+
 		rt := &solarv1alpha1.RenderTask{}
 		g.Expect(k8sClient.Get(ctx, client.ObjectKey{
 			Namespace: ns.Name,
@@ -469,18 +476,19 @@ var _ = Describe("TargetController signing key", func() {
 		Eventually(func(g Gomega) {
 			g.Expect(getBootstrapRT(g, "tc-bump", 0).Spec.SigningKeySecretRef).To(BeNil())
 		}, eventuallyTimeout).Should(Succeed())
+		first := bootstrapVersionAbove(ns.Name, "tc-bump", 0)
 
 		s := createKeySecret("bump-key", newKey(), testKeyPassword)
 		setSigning("tc-bump", signing("bump-key"))
 		markTask(signedName("tc-bump", s), plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
 
 		Eventually(func(g Gomega) {
-			g.Expect(getBootstrapRT(g, "tc-bump", 1).Spec.SigningKeySecretRef).
+			g.Expect(getBootstrapRT(g, "tc-bump", first).Spec.SigningKeySecretRef).
 				To(Equal(&corev1.LocalObjectReference{Name: "bump-key"}))
-			t := &solarv1alpha1.Target{}
-			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: "tc-bump"}, t)).To(Succeed())
-			g.Expect(t.Status.BootstrapVersion).To(Equal(int64(1)))
 		}, eventuallyTimeout).Should(Succeed())
+
+		// One bump for the key, not more: the first task and the one for the key.
+		Consistently(func() []string { return bootstrapTaskNames(ns.Name, "tc-bump") }, "3s").Should(HaveLen(2))
 	})
 
 	It("bumps the bootstrap version when only the key tag differs", func() {
@@ -521,13 +529,14 @@ var _ = Describe("TargetController signing key", func() {
 		Eventually(func(g Gomega) {
 			g.Expect(getBootstrapRT(g, "tc-verify", 0).Spec.RendererConfig.BootstrapConfig.Input.TargetPublicKeySecretName).To(Equal(testPublicKeySecret))
 		}, eventuallyTimeout).Should(Succeed())
+		first := bootstrapVersionAbove(ns.Name, "tc-verify", 0)
 
 		changed := signing("verify-key")
 		changed.TargetPublicKeySecretName = "other-pub"
 		setSigning("tc-verify", changed)
 
 		Eventually(func(g Gomega) {
-			g.Expect(getBootstrapRT(g, "tc-verify", 1).Spec.RendererConfig.BootstrapConfig.Input.TargetPublicKeySecretName).To(Equal("other-pub"))
+			g.Expect(getBootstrapRT(g, "tc-verify", first).Spec.RendererConfig.BootstrapConfig.Input.TargetPublicKeySecretName).To(Equal("other-pub"))
 		}, eventuallyTimeout).Should(Succeed())
 	})
 

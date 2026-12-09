@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -349,4 +350,31 @@ func getRenderBindingsByArtifact(namespace, artifactName string) []string {
 	Expect(err).NotTo(HaveOccurred())
 
 	return getNonEmptyLines(output)
+}
+
+// bootstrapVersion waits until the Target's bootstrap version is above prev and
+// returns it. The version depends on the tags already in the repository, so
+// specs read it from the status; prev 0 waits for the first render.
+func bootstrapVersion(namespace, target string, prev int64) int64 {
+	GinkgoHelper()
+
+	var version int64
+
+	Eventually(func(g Gomega) {
+		cmd := exec.Command(kubectlBinary, "get", "target", "-n", namespace, target,
+			"-o", "jsonpath={.status.bootstrapVersion}")
+		output, err := run(cmd)
+		g.Expect(err).NotTo(HaveOccurred())
+		v, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+		g.Expect(err).NotTo(HaveOccurred(), "no bootstrap version yet: %q", output)
+		g.Expect(v).To(BeNumerically(">", prev))
+		version = v
+	}).Should(Succeed())
+
+	return version
+}
+
+// bootstrapTag is the chart tag of a bootstrap version.
+func bootstrapTag(version int64) string {
+	return fmt.Sprintf("v0.0.%d", version)
 }

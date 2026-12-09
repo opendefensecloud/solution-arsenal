@@ -90,9 +90,11 @@ const (
 
 // TargetStatus defines the observed state of a Target.
 type TargetStatus struct {
-	// BootstrapVersion is a monotonically increasing counter used as the bootstrap
-	// chart version. It is incremented each time the bootstrap chart is re-rendered,
-	// e.g. when the set of bound releases changes.
+	// BootstrapVersion is the version of the current bootstrap chart, which is
+	// tagged v0.0.<bootstrapVersion>. Each re-render, e.g. when the set of bound
+	// releases changes, gets the next version above every tag in the chart's
+	// repository, so it also stays above the tags of an earlier Target of the
+	// same name when this status was lost.
 	// +optional
 	BootstrapVersion int64 `json:"bootstrapVersion,omitempty"`
 

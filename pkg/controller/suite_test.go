@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,9 @@ var (
 	// fakeDigestResolver is injected into RenderArtifactReconciler so tests
 	// control chart digest reads without making real network calls.
 	fakeDigestResolver *stubDigestResolver
+	// fakeBootstrapRegistry is injected into TargetReconciler so tests control
+	// what the bootstrap repository holds without making real network calls.
+	fakeBootstrapRegistry *stubBootstrapRegistry
 
 	ctx context.Context
 )
@@ -120,6 +124,9 @@ var _ = BeforeSuite(func() {
 	// Register field indexers (must be done before controller setup)
 	Expect(IndexFields(ctx, mgr)).To(Succeed())
 
+	fakeBootstrapRegistry = &stubBootstrapRegistry{}
+	fakeBootstrapRegistry.reset()
+
 	// setup reconcilers
 	targetReconciler = &TargetReconciler{
 		Client:    mgr.GetClient(),
@@ -131,6 +138,11 @@ var _ = BeforeSuite(func() {
 		AgentAPIServerCA:  []byte("TEST-CA"),
 
 		UnboundGracePeriod: 2 * time.Second,
+
+		ListTags:       fakeBootstrapRegistry.ListTags,
+		ManifestExists: fakeBootstrapRegistry.ManifestExists,
+		// Look at the chart on every reconcile, so a spec need not wait.
+		BootstrapVerifyInterval: time.Nanosecond,
 	}
 	Expect(targetReconciler.SetupWithManager(mgr)).To(Succeed())
 
@@ -242,6 +254,7 @@ var _ = BeforeEach(func() {
 	// Reset the fake deleter state for each test
 	fakeTagDeleter.reset()
 	fakeDigestResolver.reset()
+	fakeBootstrapRegistry.reset()
 })
 
 var _ = AfterEach(func() {
@@ -410,3 +423,38 @@ var _ = AfterEach(func() {
 	registryBindingReconciler.WatchNamespace = ""
 	targetReportReconciler.WatchNamespace = ""
 })
+
+// bootstrapTaskNames returns the names of the Target's bootstrap RenderTasks.
+func bootstrapTaskNames(namespace, target string) []string {
+	GinkgoHelper()
+
+	tasks := &solarv1alpha1.RenderTaskList{}
+	Expect(k8sClient.List(ctx, tasks, client.InNamespace(namespace))).To(Succeed())
+
+	names := []string{}
+
+	for _, rt := range tasks.Items {
+		if strings.HasPrefix(rt.Name, "render-tgt-"+target+"-") {
+			names = append(names, rt.Name)
+		}
+	}
+
+	return names
+}
+
+// bootstrapVersionAbove waits until the Target's bootstrap version is above
+// prev and returns it; prev 0 waits for the first render.
+func bootstrapVersionAbove(namespace, target string, prev int64) int64 {
+	GinkgoHelper()
+
+	var version int64
+
+	Eventually(func(g Gomega) {
+		t := &solarv1alpha1.Target{}
+		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: target}, t)).To(Succeed())
+		g.Expect(t.Status.BootstrapVersion).To(BeNumerically(">", prev))
+		version = t.Status.BootstrapVersion
+	}, eventuallyTimeout).Should(Succeed())
+
+	return version
+}
