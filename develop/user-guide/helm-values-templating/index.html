@@ -3594,6 +3594,10 @@ same chart, the first one in the component descriptor is used.</p>
   secret on the target cluster. See
   <a href="#pull-secrets-imagepullsecrets">Pull secrets</a> below.</li>
 </ul>
+<p>Avoid sprig functions that return something else on every call, like
+<code>randAlphaNum</code>, <code>uuidv4</code>, <code>now</code> or <code>genCA</code>. SolAr pushes the same chart digest
+for the same render inputs, and a template using them breaks that: every
+render of the same Release gives a different chart.</p>
 <h3 id="available-data">Available data<a class="headerlink" href="#available-data" title="Permanent link">¶</a></h3>
 <p>The template receives a <code>RenderingInput</code> value as the dot context.</p>
 <h4 id="ociresources"><code>.OCIResources</code><a class="headerlink" href="#ociresources" title="Permanent link">¶</a></h4>
