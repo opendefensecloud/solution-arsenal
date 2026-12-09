@@ -931,6 +931,11 @@ var _ = Describe("TargetController", Ordered, func() {
 			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
 			Eventually(func(g Gomega) {
 				g.Expect(bootstrapCond(g)).To(BeNil())
+
+				// v1 is deleted with the binding, a re-bind must not get its tag again.
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
 			}, eventuallyTimeout).Should(Succeed())
 		})
 

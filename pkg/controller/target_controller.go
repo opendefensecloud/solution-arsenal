@@ -340,7 +340,9 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 
 		// The bootstrap RenderTask is deleted below, so the condition would name a chart that is gone.
+		// The version moves on with it: a re-bind must not reuse a tag that may still be in the registry.
 		if apimeta.RemoveStatusCondition(&target.Status.Conditions, ConditionTypeBootstrapReady) {
+			target.Status.BootstrapVersion++
 			if err := r.Status().Update(ctx, target); err != nil {
 				return ctrl.Result{}, fmt.Errorf("failed to remove Target status condition %s: %w", ConditionTypeBootstrapReady, err)
 			}
