@@ -45,6 +45,7 @@ Renovate leaves `site/go.mod` alone, so the [Hextra](https://github.com/imfing/h
 cd site
 hugo mod get -u github.com/imfing/hextra
 hugo mod tidy
+cd ..
 ```
 
 This updates `go.mod` and `go.sum` and drops the entries of the previous version. `make docs-build` then checks the site with the new version.

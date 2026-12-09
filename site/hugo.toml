@@ -52,7 +52,7 @@ buildFuture = true
 
 [module]
   [module.hugoVersion]
-    min = "0.146.0"
+    min = "0.153.0"
   [[module.imports]]
     path = "github.com/imfing/hextra"
   # The pages live in ../docs, so they also read on GitHub. Code of Conduct and
