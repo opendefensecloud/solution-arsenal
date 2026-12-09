@@ -2286,7 +2286,7 @@ func schema_solar_api_solar_v1alpha1_ReleaseSpec(ref common.ReferenceCallback) c
 					},
 					"antiAffinity": {
 						SchemaProps: spec.SchemaProps{
-							Description: "AntiAffinity defines exclusion rules. If another Release matching this label selector is already bound to the same Target, this Release should not be deployed there (or a conflict condition should be raised).",
+							Description: "AntiAffinity excludes this Release from a Target that also gets a Release whose labels match the selector. The rule works in both directions: of two conflicting Releases the one with the higher Priority is deployed, and the other is filtered, which shows in the Target's status. An empty selector is rejected; leave the field out for no exclusion. Two Releases of the same component are handled by UniqueName instead.",
 							Ref:         ref(metav1.LabelSelector{}.OpenAPIModelName()),
 						},
 					},
@@ -3546,6 +3546,13 @@ func schema_solar_api_solar_v1alpha1_TargetSpec(ref common.ReferenceCallback) co
 						SchemaProps: spec.SchemaProps{
 							Description: "Signing configures cosign signing of the rendered desired state for this target.",
 							Ref:         ref(v1alpha1.TargetSigning{}.OpenAPIModelName()),
+						},
+					},
+					"pruneWhenUnbound": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has referenced this Target for a grace period, so the cluster removes its releases. When false, removing the last ReleaseBinding leaves the releases running on the cluster. Defaults to false, so an upgrade does not prune Targets that have no ReleaseBindings but still run workloads.",
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 				},

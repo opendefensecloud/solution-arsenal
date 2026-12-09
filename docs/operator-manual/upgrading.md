@@ -4,6 +4,15 @@
 
 See [Helm installation](./installation/helm.md#upgrading) for more information.
 
+## From v0.5.0 or earlier
+
+Referenced ComponentVersions, Releases and Registries are now protected by a finalizer that every such object carries from creation (see [Deletion protection](../developer-guide/deletion-protection.md)). During the upgrade:
+
+- **Existing objects get the finalizer** when the controller manager starts. Nothing has to be done.
+- **Objects stuck in `Terminating` although nothing references them are released.** This was possible after a Release, Profile, ReleaseBinding, Target or RegistryBinding had been pointed at another object.
+- **Deleting a Registry now needs the controller manager to be running**, as deleting a ComponentVersion or a Release already did.
+- **A rollback needs a manual step.** Earlier versions do not remove the finalizer from an object that never had a referrer, so deleting such an object waits until the finalizer is removed by hand.
+
 ## From v0.4.0 or earlier
 
 Release charts are now pinned by digest (see [Rendering Pipeline](../developer-guide/rendering-pipeline.md#stage-1-release-rendertasks)). This has two effects during the upgrade:

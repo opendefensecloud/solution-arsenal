@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -84,6 +85,36 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			job.Status.Conditions = append(job.Status.Conditions, jobCondition)
 
 			return k8sClient.Status().Update(ctx, job)
+		}
+
+		simulateJobFailure = func(job *batchv1.Job) error {
+			job.Status.Failed = 1
+			now := metav1.Now()
+			job.Status.StartTime = &now
+			for _, t := range []batchv1.JobConditionType{batchv1.JobFailureTarget, batchv1.JobFailed} {
+				job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{
+					Type:               t,
+					Status:             corev1.ConditionTrue,
+					LastProbeTime:      now,
+					LastTransitionTime: now,
+				})
+			}
+
+			return k8sClient.Status().Update(ctx, job)
+		}
+
+		// releaseForegroundDeletion stands in for the garbage collector envtest lacks: it drops
+		// the foregroundDeletion finalizer so a foreground-deleted object actually goes away.
+		releaseForegroundDeletion = func(obj client.Object) error {
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if obj.GetDeletionTimestamp() == nil {
+				return nil
+			}
+			obj.SetFinalizers(slices.DeleteFunc(obj.GetFinalizers(), func(f string) bool { return f == metav1.FinalizerDeleteDependents }))
+
+			return client.IgnoreNotFound(k8sClient.Update(ctx, obj))
 		}
 	)
 
@@ -419,6 +450,121 @@ var _ = Describe("RenderTaskController", Ordered, func() {
 			secret := &corev1.Secret{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: "render-test-task-failed", Namespace: ns.Name}, secret)
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
+		It("should clear JobFailed when the Job succeeds after a failed pod", func() {
+			key := client.ObjectKey{Name: "test-task-retried-pod", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-retried-pod", Namespace: ns.Name}
+			Expect(k8sClient.Create(ctx, validRenderTask(key.Name, ns))).To(Succeed())
+
+			job := &batchv1.Job{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, childKey, job)
+			}, eventuallyTimeout).Should(Succeed())
+
+			// First pod failed, the Job retries within its backoffLimit.
+			job.Status.Failed = 1
+			job.Status.Active = 1
+			Expect(k8sClient.Status().Update(ctx, job)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobFailed)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			Expect(k8sClient.Get(ctx, childKey, job)).To(Succeed())
+			job.Status.Active = 0
+			Expect(simulateJobCompletion(job)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobSucceeded)).To(BeTrue())
+				g.Expect(apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeJobFailed)).To(BeNil())
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
+		It("should not delete a same-name Secret that no RenderTask owns", func() {
+			key := client.ObjectKey{Name: "test-task-foreign", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-foreign", Namespace: ns.Name}
+			foreign := &corev1.Secret{Name: childKey.Name, Namespace: childKey.Namespace}
+			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+			Expect(k8sClient.Create(ctx, validRenderTask(key.Name, ns))).To(Succeed())
+
+			Consistently(func(g Gomega) {
+				s := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, childKey, s)).To(Succeed())
+				g.Expect(s.UID).To(Equal(foreign.UID))
+				g.Expect(s.DeletionTimestamp).To(BeNil())
+				g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, childKey, &batchv1.Job{}))).To(BeTrue())
+			}, 3*time.Second).Should(Succeed())
+		})
+
+		It("should not reuse the failed Job and config Secret of an earlier RenderTask with the same name", func() {
+			key := client.ObjectKey{Name: "test-task-recreated", Namespace: ns.Name}
+			childKey := client.ObjectKey{Name: "render-test-task-recreated", Namespace: ns.Name}
+			task := validRenderTask(key.Name, ns)
+			Expect(k8sClient.Create(ctx, task)).To(Succeed())
+
+			oldJob := &batchv1.Job{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, childKey, oldJob)
+			}, eventuallyTimeout).Should(Succeed())
+			oldSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, childKey, oldSecret)).To(Succeed())
+
+			Expect(simulateJobFailure(oldJob)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobFailed)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			// envtest runs no garbage collector, so the old Job and Secret outlive their
+			// RenderTask, the same way they do until GC catches up in a real cluster.
+			Expect(k8sClient.Delete(ctx, task)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, key, &solarv1alpha1.RenderTask{}))
+			}, eventuallyTimeout).Should(BeTrue())
+			Expect(k8sClient.Get(ctx, childKey, &batchv1.Job{})).To(Succeed())
+
+			recreated := validRenderTask(key.Name, ns)
+			Expect(k8sClient.Create(ctx, recreated)).To(Succeed())
+
+			// The old Job goes first, its pods mount the config Secret by name.
+			Eventually(func(g Gomega) {
+				j := &batchv1.Job{}
+				g.Expect(k8sClient.Get(ctx, childKey, j)).To(Succeed())
+				g.Expect(j.DeletionTimestamp).NotTo(BeNil())
+			}, eventuallyTimeout).Should(Succeed())
+			Consistently(func(g Gomega) {
+				s := &corev1.Secret{}
+				g.Expect(k8sClient.Get(ctx, childKey, s)).To(Succeed())
+				g.Expect(s.UID).To(Equal(oldSecret.UID))
+				g.Expect(s.DeletionTimestamp).To(BeNil())
+			}, 2*time.Second).Should(Succeed())
+
+			newJob := &batchv1.Job{}
+			Eventually(func(g Gomega) {
+				childMeta := metav1.ObjectMeta{Name: childKey.Name, Namespace: childKey.Namespace}
+				g.Expect(releaseForegroundDeletion(&batchv1.Job{ObjectMeta: childMeta})).To(Succeed())
+				g.Expect(releaseForegroundDeletion(&corev1.Secret{ObjectMeta: childMeta})).To(Succeed())
+				g.Expect(k8sClient.Get(ctx, childKey, newJob)).To(Succeed())
+				g.Expect(newJob.UID).NotTo(Equal(oldJob.UID))
+				g.Expect(metav1.IsControlledBy(newJob, recreated)).To(BeTrue())
+			}, eventuallyTimeout).Should(Succeed())
+
+			newSecret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, childKey, newSecret)).To(Succeed())
+			Expect(newSecret.UID).NotTo(Equal(oldSecret.UID))
+			Expect(metav1.IsControlledBy(newSecret, recreated)).To(BeTrue())
+
+			Expect(simulateJobCompletion(newJob)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, key, t)).To(Succeed())
+				g.Expect(apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeJobSucceeded)).To(BeTrue())
+				g.Expect(apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeJobFailed)).To(BeNil())
 			}, eventuallyTimeout).Should(Succeed())
 		})
 

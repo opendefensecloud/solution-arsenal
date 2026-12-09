@@ -62,16 +62,19 @@ export function targetRollupHealth(conditions: Condition[] | undefined): TargetH
   if (!conditions?.length) return 'unknown'
   const rendered = getCondition(conditions, 'ReleasesRendered')
   const bootstrap = getCondition(conditions, 'BootstrapReady')
-  // Nothing bound is an empty Target, not a broken one, unless its bootstrap failed.
-  if (bootstrap?.status !== 'False' && rendered?.status === 'False' && rendered.reason === 'NoReleaseBindings')
-    return 'idle'
-  if (rendered?.status === 'False' || bootstrap?.status === 'False') return 'degraded'
+  // Nothing bound is an empty Target, not a broken one.
+  if (rendered?.status === 'False' && rendered.reason === 'NoReleaseBindings') return 'idle'
+  // A bootstrap that is still rendering is progress, not a defect.
+  const bootstrapPending = bootstrap?.status === 'False' && bootstrap.reason === 'Pending'
+  if (rendered?.status === 'False' || (bootstrap?.status === 'False' && !bootstrapPending))
+    return 'degraded'
   if (getCondition(conditions, 'AgentReporting')?.status === 'False') return 'agent-not-reporting'
   const deployed = getCondition(conditions, 'ReleasesDeployed')
   if (deployed?.reason === 'Failed') return 'failed'
   if (deployed?.reason === 'Degraded' || deployed?.reason === 'Unresolved') return 'degraded'
   if (getCondition(conditions, 'PreflightReady')?.status === 'False') return 'degraded'
-  if (deployed?.reason === 'Progressing' || deployed?.reason === 'Pending') return 'progressing'
+  if (bootstrapPending || deployed?.reason === 'Progressing' || deployed?.reason === 'Pending')
+    return 'progressing'
   const deployedOK = !deployed || deployed.status === 'True'
   if (rendered?.status === 'True' && bootstrap?.status === 'True' && deployedOK) return 'healthy'
   return 'unknown'

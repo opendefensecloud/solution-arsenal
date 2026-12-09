@@ -129,6 +129,8 @@ var _ = BeforeSuite(func() {
 
 		AgentAPIServerURL: "https://solar.example:6443",
 		AgentAPIServerCA:  []byte("TEST-CA"),
+
+		UnboundGracePeriod: 2 * time.Second,
 	}
 	Expect(targetReconciler.SetupWithManager(mgr)).To(Succeed())
 
@@ -151,10 +153,9 @@ var _ = BeforeSuite(func() {
 	Expect(renderTaskReconciler.SetupWithManager(mgr)).To(Succeed())
 
 	profileReconciler = &ProfileReconciler{
-		Client:    mgr.GetClient(),
-		Scheme:    mgr.GetScheme(),
-		Recorder:  fakeRecorder,
-		APIReader: mgr.GetAPIReader(),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: fakeRecorder,
 	}
 	Expect(profileReconciler.SetupWithManager(mgr)).To(Succeed())
 
@@ -189,6 +190,8 @@ var _ = BeforeSuite(func() {
 		Scheme: mgr.GetScheme(),
 	}
 	Expect(registryBindingReconciler.SetupWithManager(mgr)).To(Succeed())
+
+	Expect((&ProtectionReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("protection-controller")}).SetupWithManager(mgr)).To(Succeed())
 
 	targetReportReconciler = &TargetReportReconciler{
 		Client:           mgr.GetClient(),
