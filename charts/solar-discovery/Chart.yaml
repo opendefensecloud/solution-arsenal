@@ -9,7 +9,7 @@ sources:
   - https://github.com/opendefensecloud/solution-arsenal
 maintainers:
   - name: ODD Team
-    email: odd@opendefense.cloud
+    email: team-odd@opendefense.cloud
 keywords:
   - ocm
   - oci
