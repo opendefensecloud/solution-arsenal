@@ -69,7 +69,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3916,7 +3916,7 @@ kubectl<span class="w"> </span>patch<span class="w"> </span>serviceaccount<span 
 <li>Wait for Zot and its fixed LoadBalancer address</li>
 <li>Transfer the ocm-demo and released solar-agent components to
    <code>https://172.30.255.200:443/test</code>, using <code>test/fixtures/e2e/ocmconfig</code> for
-   credentials and <code>SSL_CERT_FILE</code> for the cluster CA</li>
+   credentials and <code>CLUSTER_CA</code> for the cluster CA</li>
 </ol>
 <p>Since <code>make dev-cluster</code> deploys solar-discovery in scan mode with the discovery
 Zot already registered, you do not apply a <code>Registry</code> yourself. A few seconds
@@ -3960,9 +3960,9 @@ after the transfer the discovery worker scans the registry and creates the
 <td>Loaded alongside credentials to publish pullable images and charts. Keep <code>oci.uploader</code> before <code>localblob.uploader</code>.</td>
 </tr>
 <tr>
-<td><code>SSL_CERT_FILE</code></td>
+<td><code>CLUSTER_CA</code></td>
 <td><code>$PWD/test/fixtures/ca.crt</code></td>
-<td>Cluster CA generated during setup. OCM v2 uses this instead of <code>rootcerts</code> config.</td>
+<td>Cluster CA generated during setup, trusted only for transfers into the cluster's registry.</td>
 </tr>
 <tr>
 <td><code>OCM_DEMO_DIR</code></td>
