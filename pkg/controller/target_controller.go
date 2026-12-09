@@ -72,6 +72,9 @@ const (
 	ReasonReady  = "Ready"
 
 	defaultRequeueTime = 30 * time.Second
+
+	// bootstrapTagFormat turns a bootstrapVersion into the chart tag of its RenderTask, and back.
+	bootstrapTagFormat = "v0.0.%d"
 )
 
 var ErrReleaseNotRenderedYet = errors.New("release is not rendered yet")
@@ -341,18 +344,24 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 		// The bootstrap RenderTasks are deleted below, so the condition would name a chart that is gone.
 		// The version moves past all of them first: a re-bind must not reuse a tag that may still be
-		// in the registry. Read live, a task whose version never reached status may not be cached yet.
+		// in the registry. Listed live, a task whose version never reached status may not be cached yet.
+		rtList := &solarv1alpha1.RenderTaskList{}
+		if err := r.APIReader.List(ctx, rtList, client.InNamespace(target.Namespace)); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to list RenderTasks: %w", err)
+		}
+
 		nextVersion := target.Status.BootstrapVersion
-		for {
-			err := r.APIReader.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, nextVersion), Namespace: target.Namespace},
-				&solarv1alpha1.RenderTask{})
-			if apierrors.IsNotFound(err) {
-				break
+		for i := range rtList.Items {
+			spec := &rtList.Items[i].Spec
+			if spec.Type != solarv1alpha1.RendererConfigTypeBootstrap || spec.OwnerKind != "Target" ||
+				spec.OwnerName != target.Name || spec.OwnerNamespace != target.Namespace {
+				continue
 			}
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get bootstrap RenderTask: %w", err)
+
+			var version int64
+			if _, err := fmt.Sscanf(spec.Tag, bootstrapTagFormat, &version); err == nil && version >= nextVersion {
+				nextVersion = version + 1
 			}
-			nextVersion++
 		}
 
 		versionChanged := nextVersion != target.Status.BootstrapVersion
@@ -1422,7 +1431,7 @@ func (r *TargetReconciler) computeBootstrapRenderTaskSpec(target *solarv1alpha1.
 
 	chartName := fmt.Sprintf("bootstrap-%s", target.Name)
 	repo := fmt.Sprintf("%s/%s", target.Namespace, chartName)
-	tag := fmt.Sprintf("v0.0.%d", bootstrapVersion)
+	tag := fmt.Sprintf(bootstrapTagFormat, bootstrapVersion)
 
 	var signingKeyRef *corev1.LocalObjectReference
 	if signingKey != nil {

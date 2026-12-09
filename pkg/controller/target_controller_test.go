@@ -965,17 +965,19 @@ var _ = Describe("TargetController", Ordered, func() {
 				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
 			}, eventuallyTimeout).Should(Succeed())
 
-			// A leftover v3 that never reached status: unbinding must move the version past it too.
+			// A leftover v5 that never reached status, with a gap below it: unbinding must move the
+			// version past it too.
 			stale = &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
-			stale.Name = targetRenderTaskName(target.Name, 3)
+			stale.Name = targetRenderTaskName(target.Name, 5)
 			stale.Namespace = ns.Name
+			stale.Spec.Tag = "v0.0.5"
 			Expect(k8sClient.Create(ctx, stale)).To(Succeed())
 
 			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
 			Eventually(func(g Gomega) {
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
-				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(4)))
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(6)))
 			}, eventuallyTimeout).Should(Succeed())
 		})
 	})
