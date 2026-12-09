@@ -860,6 +860,126 @@ var _ = Describe("TargetController", Ordered, func() {
 			// The release RenderTask for the remaining release must still exist.
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: relRT1Name, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})).To(Succeed())
 		})
+
+		// setupBootstrap binds one release to a new Target and succeeds its release RenderTask.
+		setupBootstrap := func(name string) (*solarv1alpha1.Target, *solarv1alpha1.ReleaseBinding) {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-" + name)
+			rel.Spec.UniqueName = "component-" + name
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+
+			target := newTarget(name)
+			Expect(k8sClient.Create(ctx, target)).To(Succeed())
+
+			binding := newReleaseBinding("rb-"+name, name, rel.Name)
+			Expect(k8sClient.Create(ctx, binding)).To(Succeed())
+
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, rel.Name, name, 1),
+				"oci://registry.example.com/"+ns.Name+"/release-"+rel.Name+":v0.0.0")
+
+			return target, binding
+		}
+
+		setUserdata := func(target *solarv1alpha1.Target, raw string) {
+			Eventually(func() error {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t); err != nil {
+					return err
+				}
+				t.Spec.Userdata = runtime.RawExtension{Raw: []byte(raw)}
+
+				return k8sClient.Update(ctx, t)
+			}, eventuallyTimeout).Should(Succeed())
+		}
+
+		It("should keep BootstrapReady in line with the current bootstrap RenderTask", func() {
+			target, binding := setupBootstrap("test-bs-status")
+
+			bootstrapCond := func(g Gomega) *metav1.Condition {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+
+				return apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeBootstrapReady)
+			}
+			expectPending := func(rtName string) {
+				Eventually(func(g Gomega) {
+					c := bootstrapCond(g)
+					g.Expect(c).NotTo(BeNil())
+					g.Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					g.Expect(c.Reason).To(Equal(ReasonPending))
+					g.Expect(c.Message).To(ContainSubstring(rtName))
+				}, eventuallyTimeout).Should(Succeed())
+			}
+
+			bootstrapV0 := targetRenderTaskName(target.Name, 0)
+			expectPending(bootstrapV0)
+
+			markRenderTaskSucceeded(bootstrapV0, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-bs-status:v0.0.0")
+			Eventually(func(g Gomega) {
+				c := bootstrapCond(g)
+				g.Expect(c).NotTo(BeNil())
+				g.Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A changed input renders a new version, the old chart must not stay Ready meanwhile.
+			setUserdata(target, `{"key":"changed"}`)
+			expectPending(targetRenderTaskName(target.Name, 1))
+
+			// Without bindings the bootstrap RenderTask is deleted, and the condition with it.
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(bootstrapCond(g)).To(BeNil())
+
+				// v1 is deleted with the binding, a re-bind must not get its tag again.
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
+		It("should not adopt an existing bootstrap RenderTask built from another input", func() {
+			target, binding := setupBootstrap("test-bs-adopt")
+
+			rt0 := &solarv1alpha1.RenderTask{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 0), Namespace: ns.Name}, rt0)
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A leftover v1 built from the old input, as after a failed bootstrapVersion status write.
+			stale := &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
+			stale.Name = targetRenderTaskName(target.Name, 1)
+			stale.Namespace = ns.Name
+			Expect(k8sClient.Create(ctx, stale)).To(Succeed())
+
+			setUserdata(target, `{"key":"changed"}`)
+
+			Eventually(func(g Gomega) {
+				rt2 := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 2), Namespace: ns.Name}, rt2)).To(Succeed())
+				g.Expect(string(rt2.Spec.RendererConfig.BootstrapConfig.Input.Userdata.Raw)).To(MatchJSON(`{"key":"changed"}`))
+
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A leftover v5 that never reached status, with a gap below it: unbinding must move the
+			// version past it too.
+			stale = &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
+			stale.Name = targetRenderTaskName(target.Name, 5)
+			stale.Namespace = ns.Name
+			stale.Spec.Tag = "v0.0.5"
+			Expect(k8sClient.Create(ctx, stale)).To(Succeed())
+
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(6)))
+			}, eventuallyTimeout).Should(Succeed())
+		})
 	})
 
 	Context("release resolver", Label("resolver"), func() {

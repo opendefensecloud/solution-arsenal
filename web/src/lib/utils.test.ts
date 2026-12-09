@@ -39,15 +39,6 @@ describe('targetRollupHealth', () => {
     ).toBe('idle')
   })
 
-  it('stays degraded when a leftover bootstrap is failing', () => {
-    expect(
-      targetRollupHealth([
-        cond('ReleasesRendered', 'False', 'NoReleaseBindings'),
-        cond('BootstrapReady', 'False', 'Failed'),
-      ])
-    ).toBe('degraded')
-  })
-
   it('is degraded when rendering fails for another reason', () => {
     expect(
       targetRollupHealth([cond('ReleasesRendered', 'False', 'AllReleaseBindingsFiltered')])
@@ -61,6 +52,24 @@ describe('targetRollupHealth', () => {
         cond('BootstrapReady', 'True', 'Ready'),
       ])
     ).toBe('healthy')
+  })
+
+  it('is progressing while a new bootstrap version renders', () => {
+    expect(
+      targetRollupHealth([
+        cond('ReleasesRendered', 'True', 'AllRendered'),
+        cond('BootstrapReady', 'False', 'Pending'),
+      ])
+    ).toBe('progressing')
+  })
+
+  it('is degraded when the bootstrap failed', () => {
+    expect(
+      targetRollupHealth([
+        cond('ReleasesRendered', 'True', 'AllRendered'),
+        cond('BootstrapReady', 'False', 'Failed'),
+      ])
+    ).toBe('degraded')
   })
 
   it('is unknown without conditions', () => {

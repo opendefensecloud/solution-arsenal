@@ -88,6 +88,11 @@ stateDiagram-v2
 | `ReleasesRendered`   | `False` | `ReleaseFailed`              | At least one release RenderTask failed                              |
 | `BootstrapReady`     | `True`  | `Ready`                      | Bootstrap RenderTask succeeded; `ChartURL` populated                |
 | `BootstrapReady`     | `False` | `Failed`                     | Bootstrap RenderTask failed                                         |
+| `BootstrapReady`     | `False` | `Pending`                    | Bootstrap RenderTask for the current `bootstrapVersion` is running  |
+
+A reconcile that finds no ReleaseBindings deletes the bootstrap RenderTask, removes `BootstrapReady` and
+increments `bootstrapVersion`, so a later bind never reuses the deleted chart tag. A reconcile that
+stops earlier, e.g. on an unresolved Registry, does none of that.
 
 When ReleaseBindings in other namespaces point at the Target but no ReferenceGrant in its namespace authorizes them, the
 `ReleasesResolved` message (every reason) and the `ReleasesRendered`/`NoReleaseBindings` message end with
