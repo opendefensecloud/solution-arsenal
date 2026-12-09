@@ -1353,6 +1353,7 @@ _Appears in:_
 | `renderRegistryRef` _[ObjectReference](#objectreference)_ | RenderRegistryRef references the Registry to push rendered desired state to.<br />The referenced Registry must have SolarSecretRef set for rendering to succeed.<br />When Namespace is set, the Registry resides in a different namespace than this<br />Target; cross-namespace references require a ReferenceGrant in the Registry's<br />namespace that grants access to this Target's namespace. |  |  |
 | `userdata` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#rawextension-runtime-pkg)_ | Userdata contains arbitrary custom data or configuration specific to this target.<br />This enables target-specific customization and deployment parameters. |  | Optional: \{\} <br /> |
 | `signing` _[TargetSigning](#targetsigning)_ | Signing configures cosign signing of the rendered desired state for this target. |  | Optional: \{\} <br /> |
+| `pruneWhenUnbound` _boolean_ | PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has<br />referenced this Target for a grace period, so the cluster removes its<br />releases. When false, removing the last ReleaseBinding leaves the releases<br />running on the cluster. Defaults to false, so an upgrade does not prune<br />Targets that have no ReleaseBindings but still run workloads. |  | Optional: \{\} <br /> |
 
 
 #### TargetStatus
