@@ -80,14 +80,22 @@ stateDiagram-v2
 | `ReleasesResolved`   | `True`  | `NoConflicts`                | All bound releases accepted; no deduplication or anti-affinity needed |
 | `ReleasesResolved`   | `True`  | `Resolved`                   | Some releases were filtered; message lists filtered bindings         |
 | `ReleasesResolved`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target                            |
+| `ReleasesResolved`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, nothing to resolve |
 | `ReleasesRendered`   | `True`  | `AllRendered`                | All release RenderTasks completed successfully                       |
+| `ReleasesRendered`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, empty bootstrap rendered |
 | `ReleasesRendered`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target; the UI shows it as Idle   |
+| `ReleasesRendered`   | `False` | `BindingsNotGranted`         | `pruneWhenUnbound` Target: bindings name it but none is visible, no empty bootstrap |
 | `ReleasesRendered`   | `False` | `AllReleaseBindingsFiltered` | All ReleaseBindings were filtered by the resolver                   |
 | `ReleasesRendered`   | `False` | `Pending`                    | Waiting for release RenderTasks to complete                         |
 | `ReleasesRendered`   | `False` | `MissingDependencies`        | One or more Releases or ComponentVersions not found                 |
 | `ReleasesRendered`   | `False` | `ReleaseFailed`              | At least one release RenderTask failed                              |
 | `BootstrapReady`     | `True`  | `Ready`                      | Bootstrap RenderTask succeeded; `ChartURL` populated                |
 | `BootstrapReady`     | `False` | `Failed`                     | Bootstrap RenderTask failed                                         |
+| `BootstrapReady`     | `False` | `Pending`                    | Bootstrap RenderTask for the current `bootstrapVersion` is running  |
+
+Without `pruneWhenUnbound`, a reconcile that finds no ReleaseBindings deletes the bootstrap RenderTask, removes `BootstrapReady` and
+increments `bootstrapVersion`, so a later bind never reuses the deleted chart tag. A reconcile that
+stops earlier, e.g. on an unresolved Registry, does none of that.
 
 When ReleaseBindings in other namespaces point at the Target but no ReferenceGrant in its namespace authorizes them, the
 `ReleasesResolved` message (every reason) and the `ReleasesRendered`/`NoReleaseBindings` message end with
@@ -97,6 +105,22 @@ themselves report `Granted=False` (see the [ReleaseBinding controller](./release
 `SigningKeyResolved` is only set on a Target with `spec.signing`. A False `SigningKeyResolved` stops reconciliation like the registry conditions do: no RenderTask is created, and cleanup of removed bindings waits until the key is fixed. The controller does not decrypt the key. The key Secret also needs the public key in `cosign.pub`, from which the controller computes the key ID. A wrong `cosign.password`, or a `cosign.pub` that does not belong to `cosign.key`, shows as `ReleasesRendered` `ReleaseFailed`, with the reason in the render Job's log. Changing the Secret renders the failed tasks again (see [RenderTask controller](./rendertask_controller.md#signing-key-signingkeysecretref)).
 
 Every RenderTask of a signed Target carries `spec.signing.keyID`, the ID of the public key it was created for. The renderer refuses to push when the key it mounted is a different one (see the [RenderTask controller](./rendertask_controller.md#signing-key-signingkeysecretref)). Rotating the key gives new tags and task names, and the stale tasks are cleaned up after the new bootstrap succeeds. A stale task whose pod starts after the rotation fails without pushing, which does not affect the Target's conditions, because they only follow tasks named for the current key. See [Signing rendered charts](../operator-manual/signing.md) for the operator's side of a rotation.
+
+## Removing the last ReleaseBinding
+
+By default the controller deletes the Target's RenderTasks and RenderBindings once no ReleaseBinding is left. GC
+then removes the charts from the registry, but no new bootstrap is published, so Flux keeps the releases running
+on the cluster. Before deleting the bootstrap RenderTask, the controller moves `status.bootstrapVersion` to the
+next version. A later bind renders that new version instead of pushing other content under a tag that was
+already published.
+
+With `spec.pruneWhenUnbound: true` the controller publishes an empty bootstrap instead, and Flux removes the
+releases. Zero bindings can be a moment in a delete and recreate, e.g. a Profile re-apply, so it waits until
+the Target stayed unbound for a grace period (2 minutes) and then confirms with an uncached list that no
+ReleaseBinding names the Target. A binding that names the Target without being visible to it, e.g. for lack
+of a ReferenceGrant, blocks the empty bootstrap with `BindingsNotGranted`. The grace period is tracked in memory,
+a controller restart starts it again. The field is off by default, so an upgrade does not prune Targets that
+have no ReleaseBindings but still run workloads.
 
 On a signed Target, `spec.signing.targetPublicKeySecretName` is part of the bootstrap input. The bootstrap chart renders `spec.verify` with that Secret on every per-release OCIRepository, so Flux verifies the signed release charts.
 
@@ -125,21 +149,16 @@ release from another namespace fails. Reading the binding itself still needs acc
 
 ## Finalizers
 
-The Target controller manages two finalizers:
-
 | Finalizer | On resource | Purpose |
 |---|---|---|
 | `solar.opendefense.cloud/target-finalizer` | Target | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-| `solar.opendefense.cloud/registry-ref` | Registry | Prevents deletion of the referenced Registry while any Target or RegistryBinding references it |
 
 On deletion, the controller:
 
-1. Checks whether any other active Target or RegistryBinding still references the same Registry.
-2. If none remain, removes `solar.opendefense.cloud/registry-ref` from the Registry.
-3. Deletes all RenderTasks owned by the Target.
-4. Removes `solar.opendefense.cloud/target-finalizer` from the Target, allowing it to be garbage-collected.
+1. Deletes all RenderTasks owned by the Target.
+2. Removes `solar.opendefense.cloud/target-finalizer` from the Target, allowing it to be garbage-collected.
 
-Note: `solar.opendefense.cloud/registry-ref` is a shared finalizer managed by both the Target controller and the RegistryBinding controller. The reference count check always considers both before removing it.
+The Registry a Target references cannot be deleted while the Target exists. The Target controller does not handle that itself, see [Deletion protection](./deletion-protection.md).
 
 ## RenderTask Naming
 
@@ -253,7 +272,6 @@ sequenceDiagram
     Note over K8s: RenderArtifact controller GCs any now-unreferenced artifacts
     TargetCtrl->>K8s: List active Targets + RegistryBindings referencing Registry
     alt no other active referencers
-        TargetCtrl->>K8s: Remove registry-ref from Registry
     end
     TargetCtrl->>K8s: Remove target-finalizer
     Note over K8s: Target is garbage-collected

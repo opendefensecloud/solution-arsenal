@@ -3553,6 +3553,13 @@ func schema_solar_api_solar_v1alpha1_TargetSpec(ref common.ReferenceCallback) co
 							Ref:         ref(v1alpha1.TargetSigning{}.OpenAPIModelName()),
 						},
 					},
+					"pruneWhenUnbound": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has referenced this Target for a grace period, so the cluster removes its releases. When false, removing the last ReleaseBinding leaves the releases running on the cluster. Defaults to false, so an upgrade does not prune Targets that have no ReleaseBindings but still run workloads.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
 				},
 				Required: []string{"renderRegistryRef"},
 			},

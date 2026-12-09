@@ -95,7 +95,7 @@ stateDiagram-v2
 - **On successful completion**: Deletes Job and config Secret.
 - **On deletion**: Owned resources (Job and config Secret) are garbage-collected by Kubernetes via owner references.
 - **On failure**: Config Secret is deleted after `spec.failedJobTTL` (default 1 hour). The Job is removed by Kubernetes via `TTLSecondsAfterFinished`.
-- **On recreation under the same name**: The Target controller recreates tasks under their old name, after spec drift or to retry a failed render. A Job or config Secret controlled by an earlier RenderTask of that name is deleted before the new task creates its own, so the new task never reads the old Job's status. An object of that name that no such RenderTask controls is left alone, and the task reports an error instead.
+- **On leftovers of an earlier RenderTask with the same name**: Deletes the old Job (foreground, so its pods are gone first), then the old config Secret, and creates new ones. A Job or Secret not owned by a RenderTask of that name is left alone, the controller records a `NameConflict` event and retries.
 
 ## Controller Configuration
 

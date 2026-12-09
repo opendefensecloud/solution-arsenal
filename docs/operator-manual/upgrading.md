@@ -13,6 +13,13 @@ Signed Targets now identify their key by its public half, and render Jobs check 
 - **Every signed chart is rendered and signed once more.** The key tag in chart tags and RenderTask names is now derived from the public key, so every signed Target gets new release tasks and tags and a new bootstrap version. The old tags are deleted once the new bootstrap is ready. Unsigned Targets are not affected.
 - **A fixed password renders again by itself.** Changing a signing key Secret now retries the Target's failed renders; deleting the failed RenderTask by hand is no longer needed.
 
+Referenced ComponentVersions, Releases and Registries are now protected by a finalizer that every such object carries from creation (see [Deletion protection](../developer-guide/deletion-protection.md)). During the upgrade:
+
+- **Existing objects get the finalizer** when the controller manager starts. Nothing has to be done.
+- **Objects stuck in `Terminating` although nothing references them are released.** This was possible after a Release, Profile, ReleaseBinding, Target or RegistryBinding had been pointed at another object.
+- **Deleting a Registry now needs the controller manager to be running**, as deleting a ComponentVersion or a Release already did.
+- **A rollback needs a manual step.** Earlier versions do not remove the finalizer from an object that never had a referrer, so deleting such an object waits until the finalizer is removed by hand.
+
 ## From v0.4.0 or earlier
 
 Release charts are now pinned by digest (see [Rendering Pipeline](../developer-guide/rendering-pipeline.md#stage-1-release-rendertasks)). This has two effects during the upgrade:

@@ -113,6 +113,16 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Determine the namespace for Jobs/Secrets — use the RenderTask's namespace
 	jobNS := r.taskNamespace(res)
 
+	// Check the Job first: an old Job's pods mount the config Secret by name and would pick up a new one.
+	job := &batchv1.Job{}
+	jobErr := r.Get(ctx, r.renderJobKey(res, jobNS), job)
+	if jobErr != nil && !apierrors.IsNotFound(jobErr) {
+		return ctrlResult, fmt.Errorf("failed to get job: %w", jobErr)
+	}
+	if jobErr == nil && !metav1.IsControlledBy(job, res) {
+		return r.deleteLeftover(ctx, res, job)
+	}
+
 	// Reconcile Config Secret
 	configSecret := &corev1.Secret{}
 	err := r.Get(ctx, r.configSecretKey(res, jobNS), configSecret)
@@ -152,12 +162,7 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Reconcile Job
-	job := &batchv1.Job{}
-	err = r.Get(ctx, r.renderJobKey(res, jobNS), job)
-	if err == nil && !metav1.IsControlledBy(job, res) {
-		return r.deleteLeftover(ctx, res, job)
-	}
-	if err != nil && apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(jobErr) {
 		if res.Spec.TargetCredentialSecretRef != nil {
 			if err := verifyAgentCredential(ctx, r.Client, res); err != nil {
 				r.Recorder.Eventf(res, nil, corev1.EventTypeWarning, "InvalidTargetCredential", "CreateJob", "Refusing to render: %s", err)
@@ -171,8 +176,6 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 			return ctrlResult, fmt.Errorf("failed to create job: %w", err)
 		}
-	} else if err != nil {
-		return ctrlResult, fmt.Errorf("failed to get job: %w", err)
 	}
 
 	// Update Status
@@ -208,25 +211,6 @@ func (r *RenderTaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrlResult, nil
 }
 
-// deleteLeftover deletes a Job or config Secret that an earlier RenderTask of
-// the same name left behind, and requeues until it is gone. The Target
-// controller recreates tasks under their old name, after spec drift or to
-// retry a failed render, and the new task must not read the old task's Job
-// status or config. An object that no RenderTask of this name controls is a
-// name collision and is left alone.
-func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1alpha1.RenderTask, obj client.Object) (ctrl.Result, error) {
-	owner := metav1.GetControllerOf(obj)
-	if owner == nil || owner.APIVersion != solarv1alpha1.SchemeGroupVersion.String() || owner.Kind != "RenderTask" || owner.Name != res.Name {
-		return ctrl.Result{}, fmt.Errorf("%s already exists and is not owned by a RenderTask named %s", obj.GetName(), res.Name)
-	}
-	if err := r.Delete(ctx, obj, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to delete %s left by an earlier RenderTask: %w", obj.GetName(), err)
-	}
-	ctrl.LoggerFrom(ctx).V(1).Info("Deleted object left by an earlier RenderTask of the same name", "name", obj.GetName(), "renderTask", res.Name)
-
-	return ctrl.Result{RequeueAfter: time.Second}, nil
-}
-
 // taskNamespace returns the namespace to use for Jobs/Secrets.
 func (r *RenderTaskReconciler) taskNamespace(res *solarv1alpha1.RenderTask) string {
 	return res.Namespace
@@ -256,6 +240,10 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 			Reason:             ReasonJobSucceeded,
 			Message:            fmt.Sprintf("Renderer job completed successfully at %v", job.Status.CompletionTime),
 		})
+		// A pod that failed before a retry succeeded must not leave the RenderTask failed.
+		if apimeta.RemoveStatusCondition(&res.Status.Conditions, ConditionTypeJobFailed) {
+			changed = true
+		}
 
 		chartURL := r.reference(res.Spec.BaseURL, res.Spec.Repository, res.Spec.Tag)
 		if res.Status.ChartURL != chartURL {
@@ -290,6 +278,33 @@ func (r *RenderTaskReconciler) updateResourceStatusFromJob(ctx context.Context, 
 		Reason:             ReasonJobScheduled,
 		Message:            fmt.Sprintf("Renderer job is running (active: %d, succeeded: %d, failed: %d)", job.Status.Active, job.Status.Succeeded, job.Status.Failed),
 	})
+}
+
+// deleteLeftover removes a Job or config Secret that carries this RenderTask's name but
+// belongs to an earlier RenderTask of the same name, so its state and config are never
+// reused. It requeues until the leftover is gone, garbage collection may still hold it.
+// An object at that name not controlled by an earlier RenderTask is left alone.
+func (r *RenderTaskReconciler) deleteLeftover(ctx context.Context, res *solarv1alpha1.RenderTask, obj client.Object) (ctrl.Result, error) {
+	ref := metav1.GetControllerOf(obj)
+	if ref == nil || ref.APIVersion != solarv1alpha1.SchemeGroupVersion.String() || ref.Kind != "RenderTask" || ref.Name != res.Name {
+		r.Recorder.Eventf(res, nil, corev1.EventTypeWarning, "NameConflict", "Reconcile",
+			"%s is not owned by a RenderTask, refusing to replace it", obj.GetName())
+
+		return ctrl.Result{}, fmt.Errorf("%s exists and is not owned by a RenderTask named %s", obj.GetName(), res.Name)
+	}
+
+	ctrl.LoggerFrom(ctx).V(1).Info("Deleting leftover of an earlier RenderTask", "name", obj.GetName(), "uid", obj.GetUID())
+	// The UID precondition keeps a same-name replacement created since the Get from being deleted.
+	// Foreground keeps the Job until its pods are gone, so an old pod cannot push after the new Job.
+	uid := obj.GetUID()
+	if err := r.Delete(ctx, obj,
+		client.PropagationPolicy(metav1.DeletePropagationForeground),
+		client.Preconditions{UID: &uid},
+	); err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, fmt.Errorf("failed to delete leftover %s: %w", obj.GetName(), err)
+	}
+
+	return ctrl.Result{RequeueAfter: time.Second}, nil
 }
 
 func (r *RenderTaskReconciler) deleteRenderJob(ctx context.Context, res *solarv1alpha1.RenderTask, jobNS string) error {
