@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	ociname "github.com/google/go-containerregistry/pkg/name"
 	"helm.sh/helm/v4/pkg/action"
@@ -17,6 +18,12 @@ import (
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
+
+// chartEpoch is the timestamp of every pushed chart: of the files in its archive
+// and of its OCI manifest. A tag is derived from the render inputs, so the same
+// inputs have to produce the same digest, also when the tag is pushed again
+// after garbage collection deleted it.
+var chartEpoch = time.Unix(0, 0).UTC()
 
 // PushChart packages a rendered helm chart and pushes it to an OCI registry.
 // The RenderResult directory should contain a valid Helm chart (Chart.yaml, values.yaml, templates/).
@@ -92,6 +99,7 @@ func packageChart(chartDir string, outputDir string, version string) (string, er
 	client := action.NewPackage()
 	client.Destination = outputDir
 	client.Version = version
+	client.SourceDateEpoch = &chartEpoch
 
 	packagedPath, err := client.Run(chartDir, nil)
 	if err != nil {
@@ -156,7 +164,8 @@ func performPush(registryClient *registry.Client, packagePath string, opts PushO
 	}
 
 	// Push the chart to the registry
-	pushResult, err := registryClient.Push(chartData, opts.Reference)
+	pushResult, err := registryClient.Push(chartData, opts.Reference,
+		registry.PushOptCreationTime(chartEpoch.Format(time.RFC3339)))
 	if err != nil {
 		return "", fmt.Errorf("failed to push to registry: %w", err)
 	}
