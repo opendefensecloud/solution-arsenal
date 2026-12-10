@@ -92,6 +92,7 @@ stateDiagram-v2
 | `BootstrapReady`     | `True`  | `Ready`                      | Bootstrap RenderTask succeeded; `ChartURL` populated                |
 | `BootstrapReady`     | `False` | `Failed`                     | Bootstrap RenderTask failed                                         |
 | `BootstrapReady`     | `False` | `Pending`                    | Bootstrap RenderTask for the current `bootstrapVersion` is running  |
+| `BootstrapReady`     | `False` | `RegistryUnavailable`        | The tags of the bootstrap repository cannot be read, no version is chosen |
 
 Without `pruneWhenUnbound`, a reconcile that finds no ReleaseBindings deletes the bootstrap RenderTask, removes `BootstrapReady` and
 increments `bootstrapVersion`, so a later bind never reuses the deleted chart tag. A reconcile that
@@ -111,7 +112,7 @@ Every RenderTask of a signed Target carries `spec.signing.keyID`, the ID of the 
 By default the controller deletes the Target's RenderTasks and RenderBindings once no ReleaseBinding is left. GC
 then removes the charts from the registry, but no new bootstrap is published, so Flux keeps the releases running
 on the cluster. Before deleting the bootstrap RenderTask, the controller moves `status.bootstrapVersion` to the
-next version. A later bind renders that new version instead of pushing other content under a tag that was
+next version. A later bind renders a version above it instead of pushing other content under a tag that was
 already published.
 
 With `spec.pruneWhenUnbound: true` the controller publishes an empty bootstrap instead, and Flux removes the

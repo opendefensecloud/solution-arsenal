@@ -1370,7 +1370,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `bootstrapVersion` _integer_ | BootstrapVersion is a monotonically increasing counter used as the bootstrap<br />chart version. It is incremented each time the bootstrap chart is re-rendered,<br />e.g. when the set of bound releases changes. |  | Optional: \{\} <br /> |
+| `bootstrapVersion` _integer_ | BootstrapVersion is the version of the current bootstrap chart, which is<br />tagged v0.0.<bootstrapVersion>. Each re-render, e.g. when the set of bound<br />releases changes, gets the next version above every tag in the chart's<br />repository, so it also stays above the tags of an earlier Target of the<br />same name when this status was lost. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#condition-v1-meta) array_ | Conditions represent the latest available observations of a Target's state. |  | Optional: \{\} <br /> |
 | `resolvedBindings` _[ResolvedBinding](#resolvedbinding) array_ | ResolvedBindings records what the release resolver made of each<br />ReleaseBinding that names this Target, including bindings from other<br />namespaces: accepted, filtered, or unresolved. Sorted by namespace and name. |  | Optional: \{\} <br /> |
 

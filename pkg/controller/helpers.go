@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -125,8 +127,54 @@ func releaseRenderTaskName(releaseNamespace, releaseName, targetName string, gen
 	return truncateName(fmt.Sprintf("render-rel-%s-%s", releaseName, hashStr), maxK8sObjectNameLen)
 }
 
+// bootstrapTagPrefix precedes the bootstrap version in a bootstrap chart's tag.
+const bootstrapTagPrefix = "v0.0."
+
+// bootstrapTag returns the chart tag of a bootstrap version.
+func bootstrapTag(version int64) string {
+	return fmt.Sprintf("%s%d", bootstrapTagPrefix, version)
+}
+
+// nextBootstrapVersion returns the version of the next bootstrap render: one
+// above prev and above every bootstrap tag in tags, the tags of the Target's
+// bootstrap repository.
+//
+// Targets pull the highest tag. What the status remembers is not enough to stay
+// above it: the status is lost when the Target is created again or SolAr's etcd
+// is lost or restored from a backup, while the tags stay in the registry.
+// Tags that are not a bootstrap tag are ignored. A bootstrap tag that leaves no
+// int64 above it is an error: skipping it would put the render below it.
+func nextBootstrapVersion(prev int64, tags []string) (int64, error) {
+	highest := prev
+
+	for _, tag := range tags {
+		digits, ok := strings.CutPrefix(tag, bootstrapTagPrefix)
+		if !ok {
+			continue
+		}
+
+		// ParseInt accepts a sign; a tag is digits only.
+		if digits == "" || strings.Trim(digits, "0123456789") != "" {
+			continue
+		}
+
+		v, err := strconv.ParseInt(digits, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("no bootstrap version above tag %s", tag)
+		}
+
+		highest = max(highest, v)
+	}
+
+	if highest == math.MaxInt64 {
+		return 0, fmt.Errorf("no bootstrap version above %d", highest)
+	}
+
+	return highest + 1, nil
+}
+
 // targetRenderTaskName returns a deterministic name for a per-target bootstrap RenderTask.
-// The bootstrapVersion is incremented each time the bootstrap needs re-rendering.
+// The bootstrapVersion changes each time the bootstrap needs re-rendering.
 func targetRenderTaskName(targetName string, bootstrapVersion int64) string {
 	return truncateName(fmt.Sprintf("render-tgt-%s-%d", targetName, bootstrapVersion), maxK8sObjectNameLen)
 }

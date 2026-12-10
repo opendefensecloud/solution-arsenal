@@ -4,6 +4,7 @@
 package controller
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -734,9 +735,10 @@ var _ = Describe("TargetController", Ordered, func() {
 			relRTName := releaseRenderTaskName(ns.Name, "rel-cleanup-1", "test-cleanup", 1)
 			markRenderTaskSucceeded(relRTName, "oci://registry.example.com/"+ns.Name+"/release-rel-cleanup-1:v0.0.0")
 
-			// Wait for the first bootstrap RenderTask (version 0)
-			bootstrapV0 := targetRenderTaskName("test-cleanup", 0)
-			markRenderTaskSucceeded(bootstrapV0, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-cleanup:v0.0.0")
+			// Wait for the first bootstrap RenderTask
+			firstVersion := bootstrapVersionAbove(ns.Name, "test-cleanup", 0)
+			bootstrapV0 := targetRenderTaskName("test-cleanup", firstVersion)
+			markRenderTaskSucceeded(bootstrapV0, fmt.Sprintf("oci://registry.example.com/%s/bootstrap-test-cleanup:v0.0.%d", ns.Name, firstVersion))
 
 			// Verify BootstrapReady=True
 			Eventually(func() bool {
@@ -756,14 +758,15 @@ var _ = Describe("TargetController", Ordered, func() {
 			relRT2Name := releaseRenderTaskName(ns.Name, "rel-cleanup-2", "test-cleanup", 1)
 			markRenderTaskSucceeded(relRT2Name, "oci://registry.example.com/"+ns.Name+"/release-rel-cleanup-2:v0.0.0")
 
-			// Wait for the new bootstrap RenderTask (version 1)
-			bootstrapV1 := targetRenderTaskName("test-cleanup", 1)
+			// Wait for the new bootstrap RenderTask, at a higher version
+			secondVersion := bootstrapVersionAbove(ns.Name, "test-cleanup", firstVersion)
+			bootstrapV1 := targetRenderTaskName("test-cleanup", secondVersion)
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: bootstrapV1, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
 			}, eventuallyTimeout).Should(Succeed())
 
 			// Mark the new bootstrap RenderTask as succeeded
-			markRenderTaskSucceeded(bootstrapV1, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-cleanup:v0.0.1")
+			markRenderTaskSucceeded(bootstrapV1, fmt.Sprintf("oci://registry.example.com/%s/bootstrap-test-cleanup:v0.0.%d", ns.Name, secondVersion))
 
 			// Verify the old bootstrap RenderTask (v0) is cleaned up
 			Eventually(func() bool {
@@ -778,6 +781,254 @@ var _ = Describe("TargetController", Ordered, func() {
 			// Verify release RenderTasks are NOT cleaned up
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: relRTName, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})).To(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: relRT2Name, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})).To(Succeed())
+		})
+
+		It("should give a recreated Target a bootstrap version above the one it had", func() {
+			// The suite's registry-credentials Secret lets the tags of the deleted Target be removed.
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-recreate")
+			rel.Spec.UniqueName = "recreate-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+
+			relRTName := releaseRenderTaskName(ns.Name, "rel-recreate", "test-recreate", 1)
+			relChartURL := "oci://registry.example.com/" + ns.Name + "/release-rel-recreate:v0.0.0"
+
+			// bind creates the Target with its binding and returns the version of
+			// the bootstrap that follows, which must be above prev.
+			bind := func(prev int64) int64 {
+				GinkgoHelper()
+				Expect(k8sClient.Create(ctx, newTarget("test-recreate"))).To(Succeed())
+				Expect(k8sClient.Create(ctx, newReleaseBinding("binding-recreate", "test-recreate", "rel-recreate"))).To(Succeed())
+				markRenderTaskSucceeded(relRTName, relChartURL)
+
+				return bootstrapVersionAbove(ns.Name, "test-recreate", prev)
+			}
+
+			first := bind(0)
+			// The status is written before the RenderTask is created.
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-recreate", first), Namespace: ns.Name},
+					&solarv1alpha1.RenderTask{})
+			}, eventuallyTimeout).Should(Succeed())
+
+			// The Target takes its binding and its RenderTasks with it. Its status,
+			// and with it the version, is gone.
+			Expect(k8sClient.Delete(ctx, newTarget("test-recreate"))).To(Succeed())
+			Eventually(func(g Gomega) {
+				for _, obj := range []client.Object{
+					&solarv1alpha1.Target{Name: "test-recreate", Namespace: ns.Name},
+					&solarv1alpha1.ReleaseBinding{Name: "binding-recreate", Namespace: ns.Name},
+					&solarv1alpha1.RenderTask{Name: relRTName, Namespace: ns.Name},
+				} {
+					err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%T should be gone: %v", obj, err)
+				}
+
+				// A chart the old Target used is cleaned up once nothing binds it,
+				// and a Target that needs the same chart waits for that.
+				artifacts := &solarv1alpha1.RenderArtifactList{}
+				g.Expect(k8sClient.List(ctx, artifacts, client.InNamespace(ns.Name))).To(Succeed())
+				g.Expect(artifacts.Items).To(BeEmpty())
+			}, eventuallyTimeout).Should(Succeed())
+
+			// The registry still holds the chart of the first Target, and one
+			// more that no status ever knew of in this etcd.
+			fakeBootstrapRegistry.setTags(ns.Name+"/bootstrap-test-recreate",
+				bootstrapTag(first), bootstrapTag(first+5))
+
+			second := bind(first)
+			Expect(second).To(Equal(first + 6))
+
+			rt := &solarv1alpha1.RenderTask{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-recreate", second), Namespace: ns.Name}, rt)
+			}, eventuallyTimeout).Should(Succeed())
+			Expect(rt.Spec.Tag).To(Equal(fmt.Sprintf("v0.0.%d", second)))
+		})
+
+		It("should render under a new bootstrap version when the current RenderTask is gone", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-lost-task")
+			rel.Spec.UniqueName = "lost-task-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-lost-task"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-lost-task", "test-lost-task", "rel-lost-task"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-lost-task", "test-lost-task", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-lost-task:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-lost-task", 0)
+			Eventually(func() []string { return bootstrapTaskNames(ns.Name, "test-lost-task") }, eventuallyTimeout).
+				Should(ConsistOf(targetRenderTaskName("test-lost-task", first)))
+
+			// One version leads to one RenderTask: no second one follows.
+			Consistently(func() []string { return bootstrapTaskNames(ns.Name, "test-lost-task") }, "3s").
+				Should(HaveLen(1))
+
+			// The tag of the first version may still be in the registry, so the
+			// render that replaces the lost task must not use it again.
+			Expect(k8sClient.Delete(ctx, &solarv1alpha1.RenderTask{
+				Name: targetRenderTaskName("test-lost-task", first), Namespace: ns.Name,
+			})).To(Succeed())
+
+			second := bootstrapVersionAbove(ns.Name, "test-lost-task", first)
+			Eventually(func() []string { return bootstrapTaskNames(ns.Name, "test-lost-task") }, eventuallyTimeout).
+				Should(ConsistOf(targetRenderTaskName("test-lost-task", second)))
+		})
+
+		It("should wait with the bootstrap while the tags of its repository cannot be read", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+			fakeBootstrapRegistry.failListWith(fmt.Errorf("registry down"))
+
+			rel := newRelease("rel-no-tags")
+			rel.Spec.UniqueName = "no-tags-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-no-tags"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-no-tags", "test-no-tags", "rel-no-tags"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-no-tags", "test-no-tags", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-no-tags:v0.0.0")
+
+			// No version is guessed: the condition says why, nothing is rendered.
+			Eventually(func(g Gomega) {
+				t := &solarv1alpha1.Target{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: "test-no-tags", Namespace: ns.Name}, t)).To(Succeed())
+				cond := apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeBootstrapReady)
+				g.Expect(cond).NotTo(BeNil())
+				g.Expect(cond.Reason).To(Equal(ReasonRegistryUnavailable))
+				g.Expect(t.Status.BootstrapVersion).To(BeZero())
+			}, eventuallyTimeout).Should(Succeed())
+			Expect(bootstrapTaskNames(ns.Name, "test-no-tags")).To(BeEmpty())
+
+			fakeBootstrapRegistry.setTags(ns.Name+"/bootstrap-test-no-tags", bootstrapTag(4))
+			fakeBootstrapRegistry.failListWith(nil)
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-no-tags", 0)).To(Equal(int64(5)))
+		})
+
+		It("should render the bootstrap again when its chart is gone from the registry", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-gone-chart")
+			rel.Spec.UniqueName = "gone-chart-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-gone-chart"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-gone-chart", "test-gone-chart", "rel-gone-chart"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-gone-chart", "test-gone-chart", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-gone-chart:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-gone-chart", 0)
+			repo := ns.Name + "/bootstrap-test-gone-chart"
+
+			// As after a restore of an old backup: the status names a rendered
+			// version, the registry has moved on and no longer holds its chart.
+			fakeBootstrapRegistry.setTags(repo, bootstrapTag(first+3))
+			fakeBootstrapRegistry.setMissing(repo+":"+bootstrapTag(first), true)
+			markRenderTaskSucceeded(targetRenderTaskName("test-gone-chart", first),
+				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-gone-chart", first)).To(Equal(first + 4))
+		})
+
+		It("should leave the bootstrap as it is while its chart cannot be looked up", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-no-lookup")
+			rel.Spec.UniqueName = "no-lookup-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-no-lookup"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-no-lookup", "test-no-lookup", "rel-no-lookup"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-no-lookup", "test-no-lookup", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-no-lookup:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-no-lookup", 0)
+			repo := ns.Name + "/bootstrap-test-no-lookup"
+
+			// The chart is gone, but the registry does not say so: no answer
+			// is not "not there".
+			fakeBootstrapRegistry.failLookupWith(fmt.Errorf("registry down"))
+			fakeBootstrapRegistry.setMissing(repo+":"+bootstrapTag(first), true)
+			markRenderTaskSucceeded(targetRenderTaskName("test-no-lookup", first),
+				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
+
+			ready := func() bool {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-no-lookup", Namespace: ns.Name}, t); err != nil {
+					return false
+				}
+
+				return apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeBootstrapReady) &&
+					t.Status.BootstrapVersion == first
+			}
+			Eventually(ready, eventuallyTimeout).Should(BeTrue())
+			Consistently(ready, "3s").Should(BeTrue())
+			Expect(bootstrapTaskNames(ns.Name, "test-no-lookup")).To(ConsistOf(targetRenderTaskName("test-no-lookup", first)))
+
+			fakeBootstrapRegistry.failLookupWith(nil)
+
+			// Nothing tells the controller that the registry answers again;
+			// a change to the Target stands in for its periodic requeue.
+			Eventually(func() error {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-no-lookup", Namespace: ns.Name}, t); err != nil {
+					return err
+				}
+				t.Annotations = map[string]string{"test/poke": "1"}
+
+				return k8sClient.Update(ctx, t)
+			}, eventuallyTimeout).Should(Succeed())
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-no-lookup", first)).To(Equal(first + 1))
+		})
+
+		It("should not report a bootstrap ready whose chart was found missing, while the registry cannot be read", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-known-gone")
+			rel.Spec.UniqueName = "known-gone-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-known-gone"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-known-gone", "test-known-gone", "rel-known-gone"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-known-gone", "test-known-gone", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-known-gone:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-known-gone", 0)
+			repo := ns.Name + "/bootstrap-test-known-gone"
+
+			// The chart is found missing, but the tags cannot be listed.
+			fakeBootstrapRegistry.failListWith(fmt.Errorf("registry down"))
+			fakeBootstrapRegistry.setMissing(repo+":"+bootstrapTag(first), true)
+			markRenderTaskSucceeded(targetRenderTaskName("test-known-gone", first),
+				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
+
+			unavailable := func() string {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-known-gone", Namespace: ns.Name}, t); err != nil {
+					return ""
+				}
+				cond := apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeBootstrapReady)
+				if cond == nil {
+					return ""
+				}
+
+				return cond.Reason
+			}
+			Eventually(unavailable, eventuallyTimeout).Should(Equal(ReasonRegistryUnavailable))
+
+			// Now the lookup fails as well. The chart is still known to be missing.
+			fakeBootstrapRegistry.failLookupWith(fmt.Errorf("registry down"))
+			Consistently(unavailable, "3s").Should(Equal(ReasonRegistryUnavailable))
+
+			// The tags are enough to replace it.
+			fakeBootstrapRegistry.failListWith(nil)
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-known-gone", first)).To(Equal(first + 1))
 		})
 
 		It("should re-render bootstrap without the removed release after a ReleaseBinding is deleted", func() {
@@ -813,8 +1064,9 @@ var _ = Describe("TargetController", Ordered, func() {
 			markRenderTaskSucceeded(relRT2Name, relChartURL2)
 
 			// Wait for bootstrap v0 and succeed it (both releases present).
-			bootstrapV0 := targetRenderTaskName("test-rebind-del", 0)
-			markRenderTaskSucceeded(bootstrapV0, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-rebind-del:v0.0.0")
+			firstVersion := bootstrapVersionAbove(ns.Name, "test-rebind-del", 0)
+			bootstrapV0 := targetRenderTaskName("test-rebind-del", firstVersion)
+			markRenderTaskSucceeded(bootstrapV0, fmt.Sprintf("oci://registry.example.com/%s/bootstrap-test-rebind-del:v0.0.%d", ns.Name, firstVersion))
 
 			Eventually(func() bool {
 				t := &solarv1alpha1.Target{}
@@ -835,7 +1087,8 @@ var _ = Describe("TargetController", Ordered, func() {
 			Expect(k8sClient.Delete(ctx, binding2)).To(Succeed())
 
 			// Bootstrap v1 must be created and should only contain rel-rebind-del-1.
-			bootstrapV1 := targetRenderTaskName("test-rebind-del", 1)
+			secondVersion := bootstrapVersionAbove(ns.Name, "test-rebind-del", firstVersion)
+			bootstrapV1 := targetRenderTaskName("test-rebind-del", secondVersion)
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: bootstrapV1, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
 			}, eventuallyTimeout).Should(Succeed(), "new bootstrap RenderTask (v1) should be created after binding deletion")
@@ -848,7 +1101,7 @@ var _ = Describe("TargetController", Ordered, func() {
 				"bootstrap v1 must NOT include the removed rebind-component-2")
 
 			// Mark the new bootstrap as succeeded -> this triggers stale RenderTask cleanup.
-			markRenderTaskSucceeded(bootstrapV1, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-rebind-del:v0.0.1")
+			markRenderTaskSucceeded(bootstrapV1, fmt.Sprintf("oci://registry.example.com/%s/bootstrap-test-rebind-del:v0.0.%d", ns.Name, secondVersion))
 
 			// The release RenderTask for the removed release must be deleted.
 			Eventually(func() bool {
@@ -874,8 +1127,8 @@ var _ = Describe("TargetController", Ordered, func() {
 
 			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, releaseName, target.Name, 1),
 				"oci://registry.example.com/"+ns.Name+"/release-"+releaseName+":v0.0.0")
-			markRenderTaskSucceeded(targetRenderTaskName(target.Name, 0),
-				"oci://registry.example.com/"+ns.Name+"/bootstrap-"+target.Name+":v0.0.0")
+			markRenderTaskSucceeded(targetRenderTaskName(target.Name, 1),
+				"oci://registry.example.com/"+ns.Name+"/bootstrap-"+target.Name+":v0.0.1")
 			EventuallyWithOffset(1, func(g Gomega) {
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
@@ -894,8 +1147,8 @@ var _ = Describe("TargetController", Ordered, func() {
 			Eventually(func(g Gomega) {
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
-				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(1)))
-				for _, name := range []string{targetRenderTaskName("test-retire", 0), relRTName} {
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+				for _, name := range []string{targetRenderTaskName("test-retire", 1), relRTName} {
 					err := k8sClient.Get(ctx, client.ObjectKey{Name: name, Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
 					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), name)
 				}
@@ -909,11 +1162,13 @@ var _ = Describe("TargetController", Ordered, func() {
 			Expect(k8sClient.Create(ctx, newReleaseBinding("rb-retire-2", "test-retire", "rel-retire-2"))).To(Succeed())
 			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-retire-2", "test-retire", 1),
 				"oci://registry.example.com/"+ns.Name+"/release-rel-retire-2:v0.0.0")
+			// The retired version 2 has no RenderTask, so the rebind takes the one after it.
+			rebound := bootstrapVersionAbove(ns.Name, "test-retire", 2)
 			Eventually(func() error {
-				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-retire", 1), Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
-			}, eventuallyTimeout).Should(Succeed(), "rebinding should render the next bootstrap version")
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-retire", rebound), Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
+			}, eventuallyTimeout).Should(Succeed(), "rebinding should render a later bootstrap version")
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx,
-				client.ObjectKey{Name: targetRenderTaskName("test-retire", 0), Namespace: ns.Name}, &solarv1alpha1.RenderTask{}))).To(BeTrue(),
+				client.ObjectKey{Name: targetRenderTaskName("test-retire", 1), Namespace: ns.Name}, &solarv1alpha1.RenderTask{}))).To(BeTrue(),
 				"the retired bootstrap version must not be rendered again")
 		})
 
@@ -927,7 +1182,7 @@ var _ = Describe("TargetController", Ordered, func() {
 
 			rt := &solarv1alpha1.RenderTask{}
 			Eventually(func() error {
-				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune", 1), Namespace: ns.Name}, rt)
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune", 2), Namespace: ns.Name}, rt)
 			}, eventuallyTimeout).Should(Succeed(), "an empty bootstrap should be rendered as the next version")
 			Expect(rt.CreationTimestamp.Time).To(BeTemporally(">=", deletedAt.Add(targetReconciler.UnboundGracePeriod).Truncate(time.Second)),
 				"the empty bootstrap must wait for the grace period")
@@ -953,7 +1208,7 @@ var _ = Describe("TargetController", Ordered, func() {
 
 			Consistently(func(g Gomega) {
 				rt := &solarv1alpha1.RenderTask{}
-				err := k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune-rebind", 1), Namespace: ns.Name}, rt)
+				err := k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("test-prune-rebind", 2), Namespace: ns.Name}, rt)
 				if apierrors.IsNotFound(err) {
 					return
 				}
@@ -1014,10 +1269,10 @@ var _ = Describe("TargetController", Ordered, func() {
 				}, eventuallyTimeout).Should(Succeed())
 			}
 
-			bootstrapV0 := targetRenderTaskName(target.Name, 0)
-			expectPending(bootstrapV0)
+			bootstrapV1 := targetRenderTaskName(target.Name, 1)
+			expectPending(bootstrapV1)
 
-			markRenderTaskSucceeded(bootstrapV0, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-bs-status:v0.0.0")
+			markRenderTaskSucceeded(bootstrapV1, "oci://registry.example.com/"+ns.Name+"/bootstrap-test-bs-status:v0.0.1")
 			Eventually(func(g Gomega) {
 				c := bootstrapCond(g)
 				g.Expect(c).NotTo(BeNil())
@@ -1026,49 +1281,49 @@ var _ = Describe("TargetController", Ordered, func() {
 
 			// A changed input renders a new version, the old chart must not stay Ready meanwhile.
 			setUserdata(target, `{"key":"changed"}`)
-			expectPending(targetRenderTaskName(target.Name, 1))
+			expectPending(targetRenderTaskName(target.Name, 2))
 
 			// Without bindings the bootstrap RenderTask is deleted, and the condition with it.
 			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
 			Eventually(func(g Gomega) {
 				g.Expect(bootstrapCond(g)).To(BeNil())
 
-				// v1 is deleted with the binding, a re-bind must not get its tag again.
+				// v2 is deleted with the binding, a re-bind must not get its tag again.
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
-				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(3)))
 			}, eventuallyTimeout).Should(Succeed())
 		})
 
 		It("should not adopt an existing bootstrap RenderTask built from another input", func() {
 			target, binding := setupBootstrap("test-bs-adopt")
 
-			rt0 := &solarv1alpha1.RenderTask{}
+			rt1 := &solarv1alpha1.RenderTask{}
 			Eventually(func() error {
-				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 0), Namespace: ns.Name}, rt0)
+				return k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 1), Namespace: ns.Name}, rt1)
 			}, eventuallyTimeout).Should(Succeed())
 
-			// A leftover v1 built from the old input, as after a failed bootstrapVersion status write.
-			stale := &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
-			stale.Name = targetRenderTaskName(target.Name, 1)
+			// A leftover v2 built from the old input.
+			stale := &solarv1alpha1.RenderTask{Spec: *rt1.Spec.DeepCopy()}
+			stale.Name = targetRenderTaskName(target.Name, 2)
 			stale.Namespace = ns.Name
 			Expect(k8sClient.Create(ctx, stale)).To(Succeed())
 
 			setUserdata(target, `{"key":"changed"}`)
 
 			Eventually(func(g Gomega) {
-				rt2 := &solarv1alpha1.RenderTask{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 2), Namespace: ns.Name}, rt2)).To(Succeed())
-				g.Expect(string(rt2.Spec.RendererConfig.BootstrapConfig.Input.Userdata.Raw)).To(MatchJSON(`{"key":"changed"}`))
+				rt3 := &solarv1alpha1.RenderTask{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName(target.Name, 3), Namespace: ns.Name}, rt3)).To(Succeed())
+				g.Expect(string(rt3.Spec.RendererConfig.BootstrapConfig.Input.Userdata.Raw)).To(MatchJSON(`{"key":"changed"}`))
 
 				t := &solarv1alpha1.Target{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(target), t)).To(Succeed())
-				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(2)))
+				g.Expect(t.Status.BootstrapVersion).To(Equal(int64(3)))
 			}, eventuallyTimeout).Should(Succeed())
 
 			// A leftover v5 that never reached status, with a gap below it: unbinding must move the
 			// version past it too.
-			stale = &solarv1alpha1.RenderTask{Spec: *rt0.Spec.DeepCopy()}
+			stale = &solarv1alpha1.RenderTask{Spec: *rt1.Spec.DeepCopy()}
 			stale.Name = targetRenderTaskName(target.Name, 5)
 			stale.Namespace = ns.Name
 			stale.Spec.Tag = "v0.0.5"
@@ -1866,10 +2121,9 @@ var _ = Describe("TargetController cross-namespace ReleaseBinding", Ordered, fun
 			g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
 		}, eventuallyTimeout).Should(Succeed())
 
-		Consistently(func() bool {
-			err := k8sClient.Get(ctx, client.ObjectKey{Name: targetRenderTaskName("xns-prune-target", 0), Namespace: ns.Name}, &solarv1alpha1.RenderTask{})
-			return apierrors.IsNotFound(err)
-		}, 2*time.Second).Should(BeTrue(), "an ungranted binding must not let the Target publish an empty bootstrap")
+		Consistently(func() []string {
+			return bootstrapTaskNames(ns.Name, "xns-prune-target")
+		}, 2*time.Second).Should(BeEmpty(), "an ungranted binding must not let the Target publish an empty bootstrap")
 	})
 
 	It("should name ungranted cross-namespace ReleaseBindings in ReleasesResolved next to granted ones", func() {
