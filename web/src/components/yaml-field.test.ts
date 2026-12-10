@@ -10,7 +10,7 @@ import { parseYaml, stringifyYaml, YamlField } from './yaml-field'
 
 describe('parseYaml', () => {
   it('treats blank input as unset', () => {
-    expect(parseYaml('   ')).toEqual({ ok: true, value: undefined })
+    expect(parseYaml(' \n\n\t')).toEqual({ ok: true, value: undefined })
   })
 
   it('parses YAML', () => {
@@ -31,9 +31,19 @@ describe('parseYaml', () => {
 })
 
 describe('stringifyYaml', () => {
-  it('omits the final document newline', () => {
-    expect(stringifyYaml({ a: 1 })).toBe('a: 1')
+  it('leaves unset values blank', () => {
     expect(stringifyYaml(undefined)).toBe('')
+  })
+
+  it.each([
+    ['|-', ''],
+    ['|', '\n'],
+    ['|+', '\n\n'],
+  ])('round-trips a trailing %s block scalar', (header, suffix) => {
+    const value = { text: `first\nlast${suffix}` }
+    const yaml = stringifyYaml(value)
+    expect(yaml.split('\n', 1)[0]).toBe(`text: ${header}`)
+    expect(parseYaml(yaml)).toEqual({ ok: true, value })
   })
 
   it('keeps spaces before the final document newline', () => {
