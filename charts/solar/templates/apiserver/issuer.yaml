@@ -1,6 +1,6 @@
 {{- if and .Values.apiserver.enabled .Values.certManager.enabled .Values.certManager.issuer.create }}
 {{- $issuer := .Values.certManager.issuer }}
-{{- if gt (len (without (list $issuer.selfSigned $issuer.ca.enabled $issuer.acme.enabled) false)) 1 }}
+{{- if gt (len (compact (list $issuer.selfSigned $issuer.ca.enabled $issuer.acme.enabled))) 1 }}
 {{- fail "set only one of certManager.issuer.selfSigned, certManager.issuer.ca.enabled and certManager.issuer.acme.enabled (selfSigned defaults to true)" }}
 {{- end }}
 apiVersion: cert-manager.io/v1

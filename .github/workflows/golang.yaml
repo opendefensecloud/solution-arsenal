@@ -28,6 +28,7 @@ jobs:
             backend:
               - '**/*.go'
               - '.github/workflows/golang.yaml'
+              - 'charts/**'
               - '.golangci.yaml'
               - 'flake.lock'
               - 'flake.nix'

@@ -293,15 +293,15 @@ helm uninstall solar --namespace solar-system
 | certManager.certificate.renewBefore | string | `"720h"` | Renew before duration |
 | certManager.enabled | bool | `true` | Enable cert-manager integration (requires cert-manager to be installed) |
 | certManager.issuer.acme.email | string | `""` | Email for ACME registration |
-| certManager.issuer.acme.enabled | bool | `false` | Enable ACME issuer |
+| certManager.issuer.acme.enabled | bool | `false` | Enable ACME issuer (needs `selfSigned=false`, `server` and `privateKeySecretRef`) |
 | certManager.issuer.acme.privateKeySecretRef | string | `""` | Private key secret reference |
 | certManager.issuer.acme.server | string | `""` | ACME server URL |
-| certManager.issuer.ca.enabled | bool | `false` | Enable CA issuer |
+| certManager.issuer.ca.enabled | bool | `false` | Enable CA issuer (needs `selfSigned=false` and `secretName`) |
 | certManager.issuer.ca.secretName | string | `""` | CA secret name |
 | certManager.issuer.create | bool | `true` | Create Issuer resource |
 | certManager.issuer.kind | string | `"Issuer"` | Issuer kind (Issuer or ClusterIssuer) |
-| certManager.issuer.name | string | `""` | Issuer name (auto-generated if empty) |
-| certManager.issuer.selfSigned | bool | `true` | Use self-signed issuer |
+| certManager.issuer.name | string | `""` | Issuer name. Required with `create=false`; with `create=true` it defaults to `<fullname>-selfsigned-issuer`. |
+| certManager.issuer.selfSigned | bool | `true` | Use self-signed issuer. Set it to `false` to enable the CA or ACME issuer; only one issuer type may be enabled. |
 | commonAnnotations | object | `{}` | Common annotations applied to all resources |
 | commonLabels | object | `{}` | Common labels applied to all resources |
 | controller.affinity | object | `{}` | Affinity for pod assignment |
