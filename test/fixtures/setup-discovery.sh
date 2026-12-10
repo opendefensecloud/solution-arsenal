@@ -7,7 +7,7 @@ OCM="${OCM:-ocm}"
 OCM_DEMO_DIR="${OCM_DEMO_DIR:-$(pwd)/test/fixtures/ocm-demo-ctf}"
 # Registry credentials, the same config the e2e suite uses. OCM v2 has no
 # rootcerts config type; transfer-discovery.sh points SSL_CERT_FILE at the
-# cluster CA so TLS against the self-signed zot certificate verifies.
+# cluster CA (CLUSTER_CA) so TLS against the self-signed zot certificate verifies.
 OCM_CONFIG="${OCM_CONFIG:-./test/fixtures/e2e/ocmconfig}"
 
 echo -e "\nSETTING UP DISCOVERY:\n"

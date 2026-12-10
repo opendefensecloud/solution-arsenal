@@ -3236,14 +3236,19 @@ func schema_solar_api_solar_v1alpha1_SigningConfig(ref common.ReferenceCallback)
 				Properties: map[string]spec.Schema{
 					"keyPath": {
 						SchemaProps: spec.SchemaProps{
-							Description: "KeyPath is the path to the cosign private key mounted into the render job.",
-							Default:     "",
+							Description: "KeyPath is the path to the cosign private key mounted into the render job. The RenderTask controller sets it; it is empty in a RenderTask spec.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"keyID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "KeyID is the SigningKeyID of the public key this render must sign with. The Target controller sets it whenever the task has a signing key. The renderer refuses to push when the mounted private key does not belong to it, so a task created before a key rotation never signs with the new key.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
 					},
 				},
-				Required: []string{"keyPath"},
 			},
 		},
 	}
@@ -3500,7 +3505,7 @@ func schema_solar_api_solar_v1alpha1_TargetSigning(ref common.ReferenceCallback)
 				Properties: map[string]spec.Schema{
 					"solarPrivateKeySecretRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the Target's namespace, holding the cosign private key in \"cosign.key\" and its password in \"cosign.password\". The render Jobs sign with it.",
+							Description: "SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the Target's namespace, holding the cosign private key in \"cosign.key\", its password in \"cosign.password\" and the public key in \"cosign.pub\". The render Jobs sign with it. SolAr identifies the key by its public half.",
 							Default:     map[string]interface{}{},
 							Ref:         ref(v1.LocalObjectReference{}.OpenAPIModelName()),
 						},
@@ -3546,6 +3551,13 @@ func schema_solar_api_solar_v1alpha1_TargetSpec(ref common.ReferenceCallback) co
 						SchemaProps: spec.SchemaProps{
 							Description: "Signing configures cosign signing of the rendered desired state for this target.",
 							Ref:         ref(v1alpha1.TargetSigning{}.OpenAPIModelName()),
+						},
+					},
+					"pruneWhenUnbound": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has referenced this Target for a grace period, so the cluster removes its releases. When false, removing the last ReleaseBinding leaves the releases running on the cluster. Defaults to false, so an upgrade does not prune Targets that have no ReleaseBindings but still run workloads.",
+							Type:        []string{"boolean"},
+							Format:      "",
 						},
 					},
 				},

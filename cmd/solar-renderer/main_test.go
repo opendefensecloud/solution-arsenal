@@ -6,8 +6,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"log"
 	"net"
@@ -349,8 +351,14 @@ var _ = Describe("solar-renderer command", func() {
 			keyPath := filepath.Join(GinkgoT().TempDir(), "cosign.key")
 			Expect(os.WriteFile(keyPath, keys.PrivateBytes, 0o600)).To(Succeed())
 
+			block, _ := pem.Decode(keys.PublicBytes)
+			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+			Expect(err).NotTo(HaveOccurred())
+			keyID, err := solarv1alpha1.SigningKeyID(pub)
+			Expect(err).NotTo(HaveOccurred())
+
 			cfg := validReleaseConfig()
-			cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: keyPath}
+			cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: keyPath, KeyID: keyID}
 
 			return cfg
 		}
@@ -516,6 +524,59 @@ var _ = Describe("solar-renderer command", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output.String()).NotTo(ContainSubstring("already exists"))
 			Expect(output.String()).To(ContainSubstring("Signed"))
+		})
+
+		// expectNotPushed asserts chartRef (set through the flags of the last run)
+		// has no manifest in the registry.
+		expectNotPushed := func() {
+			GinkgoHelper()
+
+			exists, err := renderer.ChartExists(buildPushOptions())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(exists).To(BeFalse())
+		}
+
+		It("pushes nothing when the key is not the one the task was created for", func() {
+			cfg := signingConfig("passw0rd")
+			cfg.Signing.KeyID = "stale"
+			writeToTmpConfig(cfg)
+			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
+
+			output, err := runRenderer(registryURL + "/test-chart:1.0.0")
+			Expect(err).To(MatchError(ContainSubstring("is not the key stale")))
+			Expect(output.String()).NotTo(ContainSubstring("Pushed result to"))
+			expectNotPushed()
+		})
+
+		It("refuses to skip an existing chart signed by a key the task was not created for", func() {
+			cfg := signingConfig("passw0rd")
+			writeToTmpConfig(cfg)
+			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
+
+			chartRef := registryURL + "/test-chart:1.0.0"
+			_, err := runRenderer(chartRef)
+			Expect(err).NotTo(HaveOccurred())
+
+			// The mounted key already signed the chart, but the task was named
+			// for another key: the shortcut must not report success.
+			cfg.Signing.KeyID = "stale"
+			rewriteConfig(cfg)
+
+			output, err := runRenderer(chartRef)
+			Expect(err).To(MatchError(ContainSubstring("is not the key stale")))
+			Expect(output.String()).NotTo(ContainSubstring("already exists"))
+			Expect(signatureCount(chartRef)).To(Equal(1))
+		})
+
+		It("fails when signing is configured without a key ID", func() {
+			cfg := signingConfig("passw0rd")
+			cfg.Signing.KeyID = ""
+			writeToTmpConfig(cfg)
+			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
+
+			_, err := runRenderer(registryURL + "/test-chart:1.0.0")
+			Expect(err).To(MatchError(ContainSubstring("key ID is required")))
+			expectNotPushed()
 		})
 
 		It("skips signing and keeps the existing-chart short-circuit when unconfigured", func() {

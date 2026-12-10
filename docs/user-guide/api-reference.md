@@ -1216,7 +1216,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `keyPath` _string_ | KeyPath is the path to the cosign private key mounted into the render job. |  |  |
+| `keyPath` _string_ | KeyPath is the path to the cosign private key mounted into the render job.<br />The RenderTask controller sets it; it is empty in a RenderTask spec. |  | Optional: \{\} <br /> |
+| `keyID` _string_ | KeyID is the SigningKeyID of the public key this render must sign with.<br />The Target controller sets it whenever the task has a signing key. The<br />renderer refuses to push when the mounted private key does not belong to<br />it, so a task created before a key rotation never signs with the new key. |  | Optional: \{\} <br /> |
 
 
 #### Target
@@ -1332,7 +1333,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `solarPrivateKeySecretRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br />Target's namespace, holding the cosign private key in "cosign.key" and its<br />password in "cosign.password". The render Jobs sign with it. |  |  |
+| `solarPrivateKeySecretRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br />Target's namespace, holding the cosign private key in "cosign.key", its<br />password in "cosign.password" and the public key in "cosign.pub". The<br />render Jobs sign with it. SolAr identifies the key by its public half. |  |  |
 | `targetPublicKeySecretName` _string_ | TargetPublicKeySecretName names a Secret on the target cluster holding one<br />or more cosign public keys ("*.pub") that Flux verifies the release charts<br />with. SolAr renders this name into the per-release OCIRepositories but never<br />reads the Secret itself. It must live in the namespace those<br />OCIRepositories are created in. |  |  |
 
 
@@ -1353,6 +1354,7 @@ _Appears in:_
 | `renderRegistryRef` _[ObjectReference](#objectreference)_ | RenderRegistryRef references the Registry to push rendered desired state to.<br />The referenced Registry must have SolarSecretRef set for rendering to succeed.<br />When Namespace is set, the Registry resides in a different namespace than this<br />Target; cross-namespace references require a ReferenceGrant in the Registry's<br />namespace that grants access to this Target's namespace. |  |  |
 | `userdata` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#rawextension-runtime-pkg)_ | Userdata contains arbitrary custom data or configuration specific to this target.<br />This enables target-specific customization and deployment parameters. |  | Optional: \{\} <br /> |
 | `signing` _[TargetSigning](#targetsigning)_ | Signing configures cosign signing of the rendered desired state for this target. |  | Optional: \{\} <br /> |
+| `pruneWhenUnbound` _boolean_ | PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has<br />referenced this Target for a grace period, so the cluster removes its<br />releases. When false, removing the last ReleaseBinding leaves the releases<br />running on the cluster. Defaults to false, so an upgrade does not prune<br />Targets that have no ReleaseBindings but still run workloads. |  | Optional: \{\} <br /> |
 
 
 #### TargetStatus
