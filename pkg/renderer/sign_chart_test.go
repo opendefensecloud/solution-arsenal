@@ -6,9 +6,7 @@ package renderer
 import (
 	"bytes"
 	"crypto"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,9 +55,7 @@ func newSignTestKey() signTestKey {
 func (k signTestKey) id() string {
 	GinkgoHelper()
 
-	block, _ := pem.Decode(k.public)
-	Expect(block).NotTo(BeNil())
-	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	pub, err := cryptoutils.UnmarshalPEMToPublicKey(k.public)
 	Expect(err).NotTo(HaveOccurred())
 	id, err := solarv1alpha1.SigningKeyID(pub)
 	Expect(err).NotTo(HaveOccurred())

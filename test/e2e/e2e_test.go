@@ -2743,7 +2743,9 @@ var _ = Describe("solar", Ordered, func() {
 						args = append(args, "-o", "jsonpath="+fields)
 						output, err := run(exec.Command(kubectlBinary, args...))
 						g.Expect(err).NotTo(HaveOccurred())
-						for _, line := range getNonEmptyLines(output) {
+						lines := getNonEmptyLines(output)
+						g.Expect(lines).To(HaveLen(1), "unexpected sources %q", output)
+						for _, line := range lines {
 							parts := strings.Split(line, "/")
 							g.Expect(parts).To(HaveLen(3), "unexpected status line %q", line)
 							g.Expect(parts[1]).To(Equal(parts[0]), "not verified since the patch: %q", line)

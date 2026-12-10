@@ -257,7 +257,7 @@ var _ = Describe("TargetController signing key", func() {
 		var old *solarv1alpha1.RenderTask
 		Eventually(func(g Gomega) {
 			old = getRT(g, name, plainRelease)
-			g.Expect(old.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
+			g.Expect(old.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, keyDataVersion(s)))
 		}, eventuallyTimeout).Should(Succeed())
 		markTask(name, plainRelease, ConditionTypeJobFailed, ReasonJobFailed)
 
@@ -277,12 +277,12 @@ var _ = Describe("TargetController signing key", func() {
 			rt := getRT(g, name, plainRelease)
 			g.Expect(rt.UID).NotTo(Equal(old.UID))
 			g.Expect(rt.Spec.Tag).To(Equal(old.Spec.Tag))
-			g.Expect(rt.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
+			g.Expect(rt.Annotations).To(HaveKeyWithValue(annotationSigningKeyVersion, keyDataVersion(s)))
 			g.Expect(apimeta.IsStatusConditionTrue(rt.Status.Conditions, ConditionTypeJobFailed)).To(BeFalse())
 		}, eventuallyTimeout).Should(Succeed())
 	})
 
-	It("re-renders a failed bootstrap under a new version once the key Secret changes", func() {
+	It("re-renders a failed bootstrap under a new version once the key data changes", func() {
 		s := createKeySecret("fix-boot-key", newKey(), testKeyPassword)
 		createTarget("tc-fix-boot", "fix-boot-key", plainRelease)
 		markTask(signedName("tc-fix-boot", s), plainRelease, ConditionTypeJobSucceeded, ReasonJobSucceeded)
@@ -297,15 +297,25 @@ var _ = Describe("TargetController signing key", func() {
 			g.Expect(ownedTasks(g, "tc-fix-boot")).To(HaveLen(2))
 		}, consistentlyDuration).Should(Succeed())
 
+		// Metadata edits leave the key as it was, so they retry nothing.
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
 			s.Labels = map[string]string{"test/edited": "true"}
 			g.Expect(k8sClient.Update(ctx, s)).To(Succeed())
 		}, eventuallyTimeout).Should(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(ownedTasks(g, "tc-fix-boot")).To(HaveLen(2))
+		}, consistentlyDuration).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
+			s.Data[signingPasswordField] = []byte("new-password")
+			g.Expect(k8sClient.Update(ctx, s)).To(Succeed())
+		}, eventuallyTimeout).Should(Succeed())
 
 		Eventually(func(g Gomega) {
 			g.Expect(getBootstrapRT(g, "tc-fix-boot", 1).Annotations).
-				To(HaveKeyWithValue(annotationSigningKeyVersion, s.ResourceVersion))
+				To(HaveKeyWithValue(annotationSigningKeyVersion, keyDataVersion(s)))
 		}, eventuallyTimeout).Should(Succeed())
 	})
 

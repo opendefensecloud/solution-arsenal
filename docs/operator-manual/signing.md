@@ -75,7 +75,8 @@ ones:
 3. **Wait until the target cluster runs the new charts.** On the SolAr side,
    `status.bootstrapVersion` goes up and `BootstrapReady` turns `True` with
    the new version in its message. `BootstrapReady` only says that SolAr
-   pushed the new chart, and the old tags are deleted right after it. So also
+   pushed the new chart, and the old tags are deleted right after it (a release
+   tag only once no other Target binds it). So also
    wait until the target cluster has picked up the new charts: the bootstrap
    OCIRepository and each release OCIRepository report `SourceVerified`
    `True` on the new revision, or, with the

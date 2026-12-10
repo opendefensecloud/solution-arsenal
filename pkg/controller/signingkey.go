@@ -5,7 +5,9 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 
@@ -25,8 +27,8 @@ const (
 	signingPasswordField  = "cosign.password"
 	signingPublicKeyField = "cosign.pub"
 
-	// annotationSigningKeyVersion records the resourceVersion of the signing key
-	// Secret a RenderTask was created with. A failed task whose Secret has
+	// annotationSigningKeyVersion records the keyDataVersion of the signing key
+	// Secret a RenderTask was created with. A failed task whose key data has
 	// changed since is created again, so fixing a wrong password retries it.
 	annotationSigningKeyVersion = "solar.opendefense.cloud/signing-key-version"
 
@@ -61,21 +63,21 @@ func (k *signingKey) config() *solarv1alpha1.SigningConfig {
 	return &solarv1alpha1.SigningConfig{KeyID: k.id}
 }
 
-// annotations records the Secret version a RenderTask is created with.
+// annotations records the key data version a RenderTask is created with.
 func (k *signingKey) annotations() map[string]string {
 	if k == nil {
 		return nil
 	}
 
-	return map[string]string{annotationSigningKeyVersion: k.secret.ResourceVersion}
+	return map[string]string{annotationSigningKeyVersion: keyDataVersion(k.secret)}
 }
 
-// retries reports whether rt failed under an older version of the key Secret.
+// retries reports whether rt failed under other key data, such as a wrong password.
 // The key ID only covers the public key, so a fixed password keeps the task
 // name and tag: this is what makes the fix render again.
 func (k *signingKey) retries(rt *solarv1alpha1.RenderTask) bool {
 	return k != nil && apimeta.IsStatusConditionTrue(rt.Status.Conditions, ConditionTypeJobFailed) &&
-		rt.Annotations[annotationSigningKeyVersion] != k.secret.ResourceVersion
+		rt.Annotations[annotationSigningKeyVersion] != keyDataVersion(k.secret)
 }
 
 // validateSigningKey checks the shape of the cosign key pair in the Secret and
@@ -166,4 +168,19 @@ func (r *TargetReconciler) mapSigningKeySecretToTargets(ctx context.Context, obj
 	}
 
 	return requests
+}
+
+// keyDataVersion identifies the key pair and password in s by the first 8 hex
+// chars of the sha256 over them, so edits to the Secret's metadata retry
+// nothing. The annotation is readable with the RenderTask, and the short hash
+// matches too many passwords to serve as a cheaper check than the key's scrypt.
+func keyDataVersion(s *corev1.Secret) string {
+	h := sha256.New()
+	for _, field := range []string{signingKeyField, signingPasswordField, signingPublicKeyField} {
+		// The length prefix keeps one field's bytes from passing for the next's.
+		fmt.Fprintf(h, "%d:", len(s.Data[field]))
+		h.Write(s.Data[field])
+	}
+
+	return hex.EncodeToString(h.Sum(nil))[:8]
 }

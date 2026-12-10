@@ -566,7 +566,16 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			// A task that failed under an older version of the signing key
 			// Secret, such as with a wrong password, is created again too.
 			if !apiequality.Semantic.DeepEqual(rt.Spec, desiredSpec) || signingKey.retries(rt) {
-				if err := r.Delete(ctx, rt); err != nil {
+				// rt may come from a stale cache. The UID precondition keeps this from
+				// deleting a task that an earlier reconcile already recreated; that
+				// task's own update requeues the Target.
+				err := r.Delete(ctx, rt, client.Preconditions{UID: &rt.UID})
+				if apierrors.IsConflict(err) {
+					allRendered = false
+
+					continue
+				}
+				if client.IgnoreNotFound(err) != nil {
 					return ctrl.Result{}, fmt.Errorf("failed to delete stale release RenderTask: %w", err)
 				}
 

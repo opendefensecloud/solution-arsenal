@@ -169,7 +169,7 @@ The Registry a Target references cannot be deleted while the Target exists. The 
 
 ## Bootstrap Versioning
 
-The bootstrap chart version is incremented whenever the bootstrap input changes: the set of bound releases or their resolved content, `spec.userdata`, or `spec.signing.targetPublicKeySecretName`. It is also incremented when the signing key changes, compared through the bootstrap RenderTask's `spec.signing.keyID`, and when the bootstrap failed and the key Secret has changed since. This ensures a new chart is pushed whenever the desired state changes. Stale RenderTasks from prior versions are cleaned up after the current bootstrap succeeds.
+The bootstrap chart version is incremented whenever the bootstrap input changes: the set of bound releases or their resolved content, `spec.userdata`, or `spec.signing.targetPublicKeySecretName`. It is also incremented when the signing key changes, compared through the bootstrap RenderTask's `spec.signing.keyID`, and when the bootstrap failed and the key data in the Secret has changed since. This ensures a new chart is pushed whenever the desired state changes. Stale RenderTasks from prior versions are cleaned up after the current bootstrap succeeds.
 
 ## Pull Secret Resolution
 
