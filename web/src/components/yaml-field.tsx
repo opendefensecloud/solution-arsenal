@@ -4,7 +4,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Maximize2, Minimize2 } from 'lucide-react'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab, selectAll } from '@codemirror/commands'
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { diagnosticCount, forEachDiagnostic, linter, setDiagnosticsEffect } from '@codemirror/lint'
@@ -50,14 +50,14 @@ export function parseYaml(
   text: string
 ): { ok: true; value: unknown } | { ok: false; error: string } {
   try {
-    return { ok: true, value: text.trim() === '' ? undefined : parse(text) }
+    return { ok: true, value: /\S/.test(text) ? parse(text) : undefined }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Invalid YAML' }
   }
 }
 
 export function stringifyYaml(value: unknown): string {
-  return value !== undefined ? stringify(value).slice(0, -1) : ''
+  return value !== undefined ? stringify(value) : ''
 }
 
 const yamlIndent = '  '
@@ -123,9 +123,30 @@ function buildErrorLines(state: EditorState) {
   return Decoration.set(marks, true)
 }
 
+function hasFinalCursorRow(doc: EditorState['doc']) {
+  return doc.lines > 1 && doc.line(doc.lines).length === 0
+}
+
+const hiddenFinalBreak = Decoration.replace({})
+const collapseFinalRow = EditorView.decorations.compute(['doc'], ({ doc }) =>
+  hasFinalCursorRow(doc)
+    ? Decoration.set(hiddenFinalBreak.range(doc.length - 1, doc.length))
+    : Decoration.none
+)
+
+const skipHiddenFinalRow = EditorState.transactionFilter.of((tr) => {
+  const { main } = tr.newSelection
+  // Keep the terminator in selections for copying, but never place a caret after it.
+  return main.empty && main.head === tr.changes.newLength && hasFinalCursorRow(tr.newDoc)
+    ? [tr, { selection: { anchor: main.head - 1 }, sequential: true }]
+    : tr
+})
+
 const editorExtensions = [
   yaml(),
   lineNumbers(),
+  collapseFinalRow,
+  skipHiddenFinalRow,
   EditorView.lineWrapping,
   indentGuides,
   syntaxHighlighting(
@@ -206,7 +227,13 @@ export function YamlField({
   const lastValue = useRef(value)
   const [configuration] = useState(() => new Compartment())
   const modeExtensions = useMemo(() => {
-    if (readOnly) return [EditorState.readOnly.of(true), EditorView.editable.of(false)]
+    if (readOnly) {
+      return [
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        keymap.of([{ key: 'Mod-a', run: selectAll }]),
+      ]
+    }
     return [
       highlightActiveLine(),
       indentOnInput(),
@@ -244,8 +271,8 @@ export function YamlField({
             if (!range) return []
 
             const [start, end] = range
-            // For a missing character at EOF, mark the preceding character if it is visible.
-            const from = Math.min(start, text.endsWith('\n') ? text.length : text.length - 1)
+            // Keep EOF diagnostics on the last rendered line.
+            const from = Math.min(start, text.length - 1)
             const to = Math.min(Math.max(end, from + 1), text.length)
             return [{ from, to, severity: 'error', message }]
           }
