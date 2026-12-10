@@ -190,3 +190,142 @@ test.describe("resource detail views", () => {
     ).toBeVisible();
   });
 });
+
+test.describe("YAML editor", () => {
+  const targetPath = `/targets/${NS}/${TARGET.metadata.name}`;
+  const targetAPI = `/api/namespaces/${NS}/targets/${TARGET.metadata.name}`;
+
+  test.use({
+    storageState: { cookies: [], origins: [] },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  test.beforeEach(({ page }) => seedMocks(page));
+
+  test("views and edits target userdata YAML", async ({ page }) => {
+    const patches: unknown[] = [];
+    await page.route(
+      (url) => url.pathname === targetAPI,
+      (route) => {
+        const request = route.request();
+        const isPatch = request.method() === "PATCH";
+        if (isPatch) patches.push(request.postDataJSON());
+        return route.fulfill({
+          json: { ...TARGET, spec: { ...TARGET.spec, userdata: { replicas: isPatch ? 3 : 2 } } },
+        });
+      },
+    );
+
+    await page.goto(targetPath);
+    const viewerLabel = "User Data";
+    const preview = page.getByRole("textbox", { name: viewerLabel });
+    const row = preview.locator(".cm-line");
+    await expect(row).toHaveText(["replicas: 2"]);
+    const bounds = (await row.boundingBox())!;
+    await page.mouse.click(bounds.x + 55, bounds.y + bounds.height + 2);
+    await preview.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("replicas: 2");
+    await page.getByRole("button", { name: `Maximize ${viewerLabel}` }).click();
+    const viewerDialog = page.getByRole("dialog", { name: viewerLabel, exact: true });
+    const viewer = viewerDialog.getByRole("textbox", { name: viewerLabel });
+    await expect(viewer).toBeFocused();
+    await expect(viewer).toHaveAttribute("aria-readonly", "true");
+    await expect(viewer).toHaveAttribute("contenteditable", "false");
+    await viewer.press("x");
+    await expect(viewer).toHaveText("replicas: 2");
+    await viewerDialog.getByRole("button", { name: `Restore ${viewerLabel}` }).click();
+    await expect(viewerDialog).toBeHidden();
+    await expect(preview).toBeFocused();
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const parent = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
+    const label = "Userdata (YAML)";
+    const editor = parent.getByRole("textbox", { name: label });
+    const save = parent.getByRole("button", { name: "Save" });
+    const cancel = parent.getByRole("button", { name: "Cancel" });
+
+    const maximize = parent.getByRole("button", { name: `Maximize ${label}` });
+    await maximize.focus();
+    await page.keyboard.press("Tab");
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await maximize.click();
+    const fullscreen = page.getByRole("dialog", { name: label });
+    const expandedEditor = fullscreen.getByRole("textbox", { name: label });
+    await expect(expandedEditor).toHaveText(/^replicas: 2$/);
+    await expandedEditor.fill("replicas: [");
+    await expect(fullscreen.getByRole("status")).toHaveText(/flow sequence/i);
+    await fullscreen.getByRole("button", { name: `Restore ${label}` }).click();
+    await expect(fullscreen).toBeHidden();
+    await expect(editor).toBeFocused();
+    await save.click();
+    await expect(editor).toHaveAccessibleDescription(/flow sequence/i);
+    expect(patches).toEqual([]);
+
+    await maximize.click();
+    await expect(expandedEditor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(expandedEditor).toHaveText(/^  replicas: \[$/);
+    await page.keyboard.press("Escape");
+    await expect(fullscreen).toBeHidden();
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("replicas: 3");
+
+    await save.click();
+    await expect(parent).toBeHidden();
+    expect(patches).toEqual([
+      [{ op: "add", path: "/spec/userdata", value: { replicas: 3 } }],
+    ]);
+  });
+
+  test("preserves existing and newly typed trailing newlines in target userdata", async ({ page }) => {
+    const userdata = { script: "first\nlast\n\n" };
+    await page.route(
+      (url) => url.pathname === targetAPI,
+      (route) =>
+        route.fulfill({ json: { ...TARGET, spec: { ...TARGET.spec, userdata } } }),
+    );
+
+    await page.goto(targetPath);
+    const preview = page.getByRole("textbox", { name: "User Data" });
+    await expect(preview.locator(".cm-line")).toHaveCount(4);
+    await preview.press("ControlOrMeta+a");
+    await preview.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "script: |+\n  first\n  last\n\n",
+    );
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
+    const editor = dialog.getByRole("textbox", { name: "Userdata (YAML)" });
+    const rows = editor.locator(".cm-line");
+    await expect(rows).toHaveCount(4);
+    const lastContentRow = rows.nth(3);
+    const bounds = (await lastContentRow.boundingBox())!;
+    await page.mouse.click(bounds.x + 55, bounds.y + bounds.height + 2);
+    await expect(lastContentRow).toHaveClass(/cm-activeLine/);
+    for (const key of ["ArrowDown", "ControlOrMeta+End"]) {
+      await editor.press(key);
+      await expect(lastContentRow).toHaveClass(/cm-activeLine/);
+    }
+    await editor.press("ControlOrMeta+a");
+    await editor.press("ControlOrMeta+v");
+    await expect(lastContentRow).toHaveClass(/cm-activeLine/);
+    await editor.press("Enter");
+    await expect(rows).toHaveCount(5);
+    await expect(
+      dialog.locator(".cm-lineNumbers .cm-gutterElement:visible").filter({ hasText: /^\d+$/ }),
+    ).toHaveText(["1", "2", "3", "4", "5"]);
+    const patch = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === targetAPI && request.method() === "PATCH",
+    );
+    await dialog.getByRole("button", { name: "Save" }).click();
+    expect((await patch).postDataJSON()).toEqual([
+      { op: "add", path: "/spec/userdata", value: { script: userdata.script + "\n" } },
+    ]);
+  });
+});

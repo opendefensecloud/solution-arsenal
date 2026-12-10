@@ -167,12 +167,15 @@ export function CreateProfileDialog({
         <LabelEditor value={labels} onChange={setLabels} />
       </div>
 
-      <div>
-        <label className="mb-1 block text-xs font-medium text-muted-foreground">
-          Userdata (YAML, optional)
-        </label>
-        <YamlField value={userdataText} onChange={setUserdataText} error={jsonErr} />
-      </div>
+      <YamlField
+        label="Userdata (YAML, optional)"
+        value={userdataText}
+        onChange={(text) => {
+          setUserdataText(text)
+          setJsonErr(undefined)
+        }}
+        error={jsonErr}
+      />
     </Dialog>
   )
 }

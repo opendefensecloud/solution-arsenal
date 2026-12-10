@@ -166,28 +166,20 @@ export function ReleaseFormFields({
         </Field>
       </div>
 
-      <Field label="Anti-affinity label selector (YAML, optional)">
-        {(id) => (
-          <YamlField
-            id={id}
-            value={form.antiAffinity}
-            onChange={(v) => onChange({ antiAffinity: v })}
-            error={errors.antiAffinity}
-            placeholder={'matchLabels:\n  app: foo'}
-          />
-        )}
-      </Field>
+      <YamlField
+        label="Anti-affinity label selector (YAML, optional)"
+        value={form.antiAffinity}
+        onChange={(v) => onChange({ antiAffinity: v })}
+        error={errors.antiAffinity}
+        placeholder={'matchLabels:\n  app: foo'}
+      />
 
-      <Field label="Values (YAML, optional)">
-        {(id) => (
-          <YamlField
-            id={id}
-            value={form.values}
-            onChange={(v) => onChange({ values: v })}
-            error={errors.values}
-          />
-        )}
-      </Field>
+      <YamlField
+        label="Values (YAML, optional)"
+        value={form.values}
+        onChange={(v) => onChange({ values: v })}
+        error={errors.values}
+      />
     </>
   )
 }

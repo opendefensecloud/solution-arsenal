@@ -25,7 +25,7 @@ import { LoadingState } from '@/components/ui/loading-state'
 import { DetailHeader } from '@/components/ui/detail-header'
 import { DetailSection } from '@/components/ui/detail-section'
 import { ConditionsTable } from '@/components/ui/conditions-table'
-import { YamlBlock } from '@/components/ui/yaml-block'
+import { YamlField, stringifyYaml } from '@/components/yaml-field'
 import type { Target } from '@/api/types'
 import { EditReleaseDialog } from './edit-release-dialog'
 import { DeleteReleaseDialog } from './delete-release-dialog'
@@ -242,13 +242,17 @@ export function ReleaseDetailPage() {
 
           {hasData(release.spec.antiAffinity) && (
             <DetailSection title="Anti-Affinity">
-              <YamlBlock value={release.spec.antiAffinity} />
+              <YamlField
+                readOnly
+                label="Anti-Affinity"
+                value={stringifyYaml(release.spec.antiAffinity)}
+              />
             </DetailSection>
           )}
 
           {hasData(release.spec.values) && (
             <DetailSection title="Values">
-              <YamlBlock value={release.spec.values} />
+              <YamlField readOnly label="Values" value={stringifyYaml(release.spec.values)} />
             </DetailSection>
           )}
 
