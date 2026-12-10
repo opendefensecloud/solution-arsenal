@@ -95,7 +95,7 @@ Targets pull the highest tag, so a new version must be above every tag already i
 
 A version is used for one render only. It is written to the status before its RenderTask is created, and when the RenderTask of the current version is gone the next render takes a new version instead of pushing to the old tag again.
 
-A rendered bootstrap is looked up in the registry from time to time (every 10 minutes per Target, and once after the controller starts). If its chart is not there, for example after a restore of an older etcd backup, it is rendered again under a new version.
+A rendered bootstrap is looked up in the registry from time to time (every 10 minutes per Target, and once after the controller starts). If its chart is not there, for example after a restore of an older etcd backup, it is rendered again under a new version. A registry that gives no answer, or credentials that cannot be read, are not "not there": the bootstrap stays as it is and the lookup is repeated after the same interval.
 
 ## HelmRelease Hierarchy
 

@@ -241,6 +241,18 @@ var _ = BeforeEach(func() {
 	}
 	Expect(k8sClient.Create(ctx, secret)).To(Succeed())
 
+	// The Secret the test Registries name in solarSecretRef. The Target
+	// controller does not read a bootstrap repository without it.
+	Expect(k8sClient.Create(ctx, &corev1.Secret{
+		Name:      "registry-credentials",
+		Namespace: ns.Name,
+		Type:      corev1.SecretTypeBasicAuth,
+		Data: map[string][]byte{
+			corev1.BasicAuthUsernameKey: []byte("user"),
+			corev1.BasicAuthPasswordKey: []byte("pass"),
+		},
+	})).To(Succeed())
+
 	nsName := ns.Name
 	targetReconciler.WatchNamespace = nsName
 	releaseReconciler.WatchNamespace = nsName

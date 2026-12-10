@@ -167,9 +167,9 @@ type TargetReconciler struct {
 	// looked up in the registry. Defaults to defaultBootstrapVerifyInterval.
 	BootstrapVerifyInterval time.Duration
 
-	// bootstrapVerified holds, per Target UID, when its bootstrap chart was
-	// last looked up. It is not persisted: after a restart every Target is
-	// looked up once.
+	// bootstrapVerified holds, per Target UID, a bootstrapLookup: when its
+	// chart was last looked up and whether it was missing. It is not
+	// persisted: after a restart every Target is looked up once.
 	bootstrapVerified sync.Map
 }
 
@@ -180,18 +180,19 @@ func bootstrapRepository(target *solarv1alpha1.Target) string {
 }
 
 // bootstrapRegistryAuth returns the credentials for reading the Target's
-// bootstrap repository. A Secret that cannot be read is not fatal here: the
-// registry then answers the anonymous request, with the tags or with an error.
-func (r *TargetReconciler) bootstrapRegistryAuth(ctx context.Context, registry *solarv1alpha1.Registry) authn.Authenticator {
+// bootstrap repository. Credentials that cannot be read are an error, not an
+// anonymous request: a registry that hides a private repository behind a 404
+// would answer it with "no tags" and "no chart".
+func (r *TargetReconciler) bootstrapRegistryAuth(ctx context.Context, registry *solarv1alpha1.Registry) (authn.Authenticator, error) {
 	auth, err := registryAuth(ctx, r.Client, registry)
-	if err != nil || auth == nil {
-		ctrl.LoggerFrom(ctx).V(1).Info("No credentials for the render registry, reading anonymously",
-			"registry", registry.Name, "reason", fmt.Sprint(err))
-
-		return authn.Anonymous
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the credentials of registry %s: %w", registry.Name, err)
+	}
+	if auth == nil {
+		return authn.Anonymous, nil
 	}
 
-	return auth
+	return auth, nil
 }
 
 // listBootstrapTags returns the tags of the Target's bootstrap repository.
@@ -201,12 +202,17 @@ func (r *TargetReconciler) listBootstrapTags(ctx context.Context, target *solarv
 		list = ociregistry.ListTags
 	}
 
+	auth, err := r.bootstrapRegistryAuth(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+
 	rawRepo := normalizeRegistryHost(registry.Spec.Hostname) + "/" + bootstrapRepository(target)
 
 	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	tags, err := list(listCtx, rawRepo, r.bootstrapRegistryAuth(ctx, registry), registry.Spec.PlainHTTP)
+	tags, err := list(listCtx, rawRepo, auth, registry.Spec.PlainHTTP)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the tags of %s: %w", rawRepo, err)
 	}
@@ -214,51 +220,74 @@ func (r *TargetReconciler) listBootstrapTags(ctx context.Context, target *solarv
 	return tags, nil
 }
 
+// bootstrapLookup is what the controller remembers about a Target's bootstrap
+// chart between reconciles.
+type bootstrapLookup struct {
+	// at is when the registry was last asked, with or without an answer.
+	at time.Time
+	// missing is the chart the registry answered "not there" for.
+	missing string
+}
+
 // bootstrapChartGone reports whether the chart of a rendered bootstrap is
-// missing from the registry. It looks at most once per BootstrapVerifyInterval
+// missing from the registry. It asks at most once per BootstrapVerifyInterval
 // and Target, and only a clear "not there" counts: a registry that cannot be
-// asked leaves the bootstrap as it is.
+// asked leaves the bootstrap as it is. A chart found missing stays missing
+// until another one is rendered, also while the registry cannot be asked.
 func (r *TargetReconciler) bootstrapChartGone(ctx context.Context, target *solarv1alpha1.Target, registry *solarv1alpha1.Registry, rt *solarv1alpha1.RenderTask) bool {
 	interval := r.BootstrapVerifyInterval
 	if interval <= 0 {
 		interval = defaultBootstrapVerifyInterval
 	}
 
+	rawRef := normalizeRegistryHost(rt.Spec.BaseURL) + "/" + strings.TrimPrefix(rt.Spec.Repository, "/") + ":" + rt.Spec.Tag
+
 	now := time.Now()
 	if v, ok := r.bootstrapVerified.Load(target.UID); ok {
-		if last, isTime := v.(time.Time); isTime && now.Sub(last) < interval {
-			return false
+		if last, isLookup := v.(bootstrapLookup); isLookup {
+			if last.missing == rawRef {
+				return true
+			}
+			if now.Sub(last.at) < interval {
+				return false
+			}
 		}
 	}
 
+	found, err := r.bootstrapChartExists(ctx, registry, rawRef)
+	if err != nil {
+		ctrl.LoggerFrom(ctx).V(1).Info("Could not look up the bootstrap chart", "chart", rawRef, "error", err.Error())
+		r.bootstrapVerified.Store(target.UID, bootstrapLookup{at: now})
+
+		return false
+	}
+	if !found {
+		r.bootstrapVerified.Store(target.UID, bootstrapLookup{at: now, missing: rawRef})
+
+		return true
+	}
+
+	r.bootstrapVerified.Store(target.UID, bootstrapLookup{at: now})
+
+	return false
+}
+
+// bootstrapChartExists asks the registry whether rawRef is there.
+func (r *TargetReconciler) bootstrapChartExists(ctx context.Context, registry *solarv1alpha1.Registry, rawRef string) (bool, error) {
 	exists := r.ManifestExists
 	if exists == nil {
 		exists = ociregistry.ManifestExists
 	}
 
-	rawRef := normalizeRegistryHost(rt.Spec.BaseURL) + "/" + strings.TrimPrefix(rt.Spec.Repository, "/") + ":" + rt.Spec.Tag
+	auth, err := r.bootstrapRegistryAuth(ctx, registry)
+	if err != nil {
+		return false, err
+	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	found, err := exists(checkCtx, rawRef, r.bootstrapRegistryAuth(ctx, registry), registry.Spec.PlainHTTP)
-	if err != nil {
-		ctrl.LoggerFrom(ctx).V(1).Info("Could not look up the bootstrap chart", "chart", rawRef, "error", err.Error())
-
-		return false
-	}
-
-	// A missing chart is not remembered: until its replacement is rendered,
-	// every reconcile has to find it missing again.
-	if !found {
-		r.bootstrapVerified.Delete(target.UID)
-
-		return true
-	}
-
-	r.bootstrapVerified.Store(target.UID, now)
-
-	return false
+	return exists(checkCtx, rawRef, auth, registry.Spec.PlainHTTP)
 }
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets,verbs=get;list;watch;create;update;patch;delete

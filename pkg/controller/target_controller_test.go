@@ -784,15 +784,7 @@ var _ = Describe("TargetController", Ordered, func() {
 		})
 
 		It("should give a recreated Target a bootstrap version above the one it had", func() {
-			// With credentials the tags of the deleted Target can be removed.
-			Expect(k8sClient.Create(ctx, &corev1.Secret{
-				Name: "registry-credentials", Namespace: ns.Name,
-				Type: corev1.SecretTypeBasicAuth,
-				Data: map[string][]byte{
-					corev1.BasicAuthUsernameKey: []byte("user"),
-					corev1.BasicAuthPasswordKey: []byte("pass"),
-				},
-			})).To(Succeed())
+			// The suite's registry-credentials Secret lets the tags of the deleted Target be removed.
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
 			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
 
@@ -940,6 +932,103 @@ var _ = Describe("TargetController", Ordered, func() {
 				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
 
 			Expect(bootstrapVersionAbove(ns.Name, "test-gone-chart", first)).To(Equal(first + 4))
+		})
+
+		It("should leave the bootstrap as it is while its chart cannot be looked up", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-no-lookup")
+			rel.Spec.UniqueName = "no-lookup-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-no-lookup"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-no-lookup", "test-no-lookup", "rel-no-lookup"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-no-lookup", "test-no-lookup", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-no-lookup:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-no-lookup", 0)
+			repo := ns.Name + "/bootstrap-test-no-lookup"
+
+			// The chart is gone, but the registry does not say so: no answer
+			// is not "not there".
+			fakeBootstrapRegistry.failLookupWith(fmt.Errorf("registry down"))
+			fakeBootstrapRegistry.setMissing(repo+":"+bootstrapTag(first), true)
+			markRenderTaskSucceeded(targetRenderTaskName("test-no-lookup", first),
+				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
+
+			ready := func() bool {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-no-lookup", Namespace: ns.Name}, t); err != nil {
+					return false
+				}
+
+				return apimeta.IsStatusConditionTrue(t.Status.Conditions, ConditionTypeBootstrapReady) &&
+					t.Status.BootstrapVersion == first
+			}
+			Eventually(ready, eventuallyTimeout).Should(BeTrue())
+			Consistently(ready, "3s").Should(BeTrue())
+			Expect(bootstrapTaskNames(ns.Name, "test-no-lookup")).To(ConsistOf(targetRenderTaskName("test-no-lookup", first)))
+
+			fakeBootstrapRegistry.failLookupWith(nil)
+
+			// Nothing tells the controller that the registry answers again;
+			// a change to the Target stands in for its periodic requeue.
+			Eventually(func() error {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-no-lookup", Namespace: ns.Name}, t); err != nil {
+					return err
+				}
+				t.Annotations = map[string]string{"test/poke": "1"}
+
+				return k8sClient.Update(ctx, t)
+			}, eventuallyTimeout).Should(Succeed())
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-no-lookup", first)).To(Equal(first + 1))
+		})
+
+		It("should not report a bootstrap ready whose chart was found missing, while the registry cannot be read", func() {
+			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
+			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+
+			rel := newRelease("rel-known-gone")
+			rel.Spec.UniqueName = "known-gone-component"
+			Expect(k8sClient.Create(ctx, rel)).To(Succeed())
+			Expect(k8sClient.Create(ctx, newTarget("test-known-gone"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newReleaseBinding("binding-known-gone", "test-known-gone", "rel-known-gone"))).To(Succeed())
+			markRenderTaskSucceeded(releaseRenderTaskName(ns.Name, "rel-known-gone", "test-known-gone", 1),
+				"oci://registry.example.com/"+ns.Name+"/release-rel-known-gone:v0.0.0")
+
+			first := bootstrapVersionAbove(ns.Name, "test-known-gone", 0)
+			repo := ns.Name + "/bootstrap-test-known-gone"
+
+			// The chart is found missing, but the tags cannot be listed.
+			fakeBootstrapRegistry.failListWith(fmt.Errorf("registry down"))
+			fakeBootstrapRegistry.setMissing(repo+":"+bootstrapTag(first), true)
+			markRenderTaskSucceeded(targetRenderTaskName("test-known-gone", first),
+				"oci://registry.example.com/"+repo+":"+bootstrapTag(first))
+
+			unavailable := func() string {
+				t := &solarv1alpha1.Target{}
+				if err := k8sClient.Get(ctx, client.ObjectKey{Name: "test-known-gone", Namespace: ns.Name}, t); err != nil {
+					return ""
+				}
+				cond := apimeta.FindStatusCondition(t.Status.Conditions, ConditionTypeBootstrapReady)
+				if cond == nil {
+					return ""
+				}
+
+				return cond.Reason
+			}
+			Eventually(unavailable, eventuallyTimeout).Should(Equal(ReasonRegistryUnavailable))
+
+			// Now the lookup fails as well. The chart is still known to be missing.
+			fakeBootstrapRegistry.failLookupWith(fmt.Errorf("registry down"))
+			Consistently(unavailable, "3s").Should(Equal(ReasonRegistryUnavailable))
+
+			// The tags are enough to replace it.
+			fakeBootstrapRegistry.failListWith(nil)
+
+			Expect(bootstrapVersionAbove(ns.Name, "test-known-gone", first)).To(Equal(first + 1))
 		})
 
 		It("should re-render bootstrap without the removed release after a ReleaseBinding is deleted", func() {

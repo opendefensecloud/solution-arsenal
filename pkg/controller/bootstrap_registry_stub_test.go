@@ -16,10 +16,11 @@ import (
 // bootstrap chart is there. Nothing is pushed in these tests, so a repository
 // has the tags a test gives it, and every chart is there unless marked missing.
 type stubBootstrapRegistry struct {
-	mu      sync.Mutex
-	tags    map[string][]string // by repository, relative to the registry
-	missing map[string]bool     // by "repository:tag"
-	listErr error
+	mu        sync.Mutex
+	tags      map[string][]string // by repository, relative to the registry
+	missing   map[string]bool     // by "repository:tag"
+	listErr   error
+	lookupErr error
 }
 
 func (s *stubBootstrapRegistry) reset() {
@@ -28,6 +29,7 @@ func (s *stubBootstrapRegistry) reset() {
 	s.tags = map[string][]string{}
 	s.missing = map[string]bool{}
 	s.listErr = nil
+	s.lookupErr = nil
 }
 
 // setTags sets the tags of repository ("<namespace>/bootstrap-<target>").
@@ -51,6 +53,13 @@ func (s *stubBootstrapRegistry) failListWith(err error) {
 	s.listErr = err
 }
 
+// failLookupWith makes ManifestExists return err until reset or failLookupWith(nil).
+func (s *stubBootstrapRegistry) failLookupWith(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lookupErr = err
+}
+
 // relative strips the registry host from a reference.
 func relative(rawRef string) string {
 	_, rest, _ := strings.Cut(rawRef, "/")
@@ -72,6 +81,10 @@ func (s *stubBootstrapRegistry) ListTags(_ context.Context, rawRepo string, _ au
 func (s *stubBootstrapRegistry) ManifestExists(_ context.Context, rawRef string, _ authn.Authenticator, _ bool) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.lookupErr != nil {
+		return false, s.lookupErr
+	}
 
 	return !s.missing[relative(rawRef)], nil
 }
