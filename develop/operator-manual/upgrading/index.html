@@ -969,6 +969,8 @@
       
         
       
+        
+      
     
     
     
@@ -1206,6 +1208,34 @@
     
   
     Releases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../signing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signing rendered charts
   
 
     
@@ -3236,6 +3266,13 @@
 <h2 id="helm">Helm<a class="headerlink" href="#helm" title="Permanent link">¶</a></h2>
 <p>See <a href="../installation/helm/#upgrading">Helm installation</a> for more information.</p>
 <h2 id="from-v050-or-earlier">From v0.5.0 or earlier<a class="headerlink" href="#from-v050-or-earlier" title="Permanent link">¶</a></h2>
+<p>Signed Targets now identify their key by its public half, and render Jobs check that the mounted key is the one their RenderTask was created for (see <a href="../signing/">Signing rendered charts</a>):</p>
+<ul>
+<li><strong>Signing key Secrets need <code>cosign.pub</code>.</strong> Add the public key to every Secret named by a Target's <code>spec.signing.solarPrivateKeySecretRef</code> before you upgrade. Without it the Target reports <code>SigningKeyResolved</code> <code>False</code> with reason <code>InvalidSigningKey</code> and renders nothing until it is added. <code>cosign public-key --key k8s://&lt;namespace&gt;/&lt;secret&gt;</code> prints the public key of such a Secret.</li>
+<li><strong>Controller and renderer images must match.</strong> The controller passes the key ID in the renderer config, and the renderer refuses to sign without one. A pinned <code>renderer.image.tag</code> needs bumping together with the controller.</li>
+<li><strong>Every signed chart is rendered and signed once more.</strong> The key tag in chart tags and RenderTask names is now derived from the public key, so every signed Target gets new release tasks and tags and a new bootstrap version. The old tags are deleted once the new bootstrap is ready, a release tag only when no other Target binds it anymore. Unsigned Targets are not affected.</li>
+<li><strong>A fixed password renders again by itself.</strong> Changing a signing key Secret now retries the Target's failed renders; deleting the failed RenderTask by hand is no longer needed.</li>
+</ul>
 <p>Referenced ComponentVersions, Releases and Registries are now protected by a finalizer that every such object carries from creation (see <a href="../../developer-guide/deletion-protection/">Deletion protection</a>). During the upgrade:</p>
 <ul>
 <li><strong>Existing objects get the finalizer</strong> when the controller manager starts. Nothing has to be done.</li>

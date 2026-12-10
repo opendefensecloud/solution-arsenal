@@ -965,6 +965,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Releases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operator-manual/signing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signing rendered charts
   
 
     
@@ -3703,11 +3733,13 @@ signing authenticates with looks for <code>config.json</code> inside it.</p>
 <h3 id="signing-key-signingkeysecretref">Signing key (<code>signingKeySecretRef</code>)<a class="headerlink" href="#signing-key-signingkeysecretref" title="Permanent link">¶</a></h3>
 <p>The Target controller copies <code>spec.signing.solarPrivateKeySecretRef</code> from the Target onto its release and bootstrap RenderTasks, once the key passed validation (see the <code>SigningKeyResolved</code> condition of the <a href="../target_controller/">Target controller</a>).</p>
 <ul>
-<li>The Secret's <code>cosign.key</code> is mounted read-only at <code>/etc/renderer/signing/cosign.key</code>. Only this path goes into the config Secret, as <code>signing.keyPath</code>. The RenderTask spec holds just the Secret name.</li>
+<li>The Secret's <code>cosign.key</code> is mounted read-only at <code>/etc/renderer/signing/cosign.key</code>, through a <code>subPath</code> mount so the file never changes while the pod runs. Only this path goes into the config Secret, as <code>signing.keyPath</code>, next to the task's <code>signing.keyID</code>. The RenderTask spec holds just the Secret name and <code>spec.signing.keyID</code>. A <code>spec.signing</code> on a task without <code>signingKeySecretRef</code> is ignored.</li>
 <li><code>COSIGN_PASSWORD</code> comes from the Secret's <code>cosign.password</code> via an optional <code>secretKeyRef</code>, because a key may have an empty password.</li>
-<li>A release RenderTask carries the first 8 hex chars of the sha256 over key and password in its tag, so it reads <code>v0.0.&lt;generation&gt;-&lt;pullhash&gt;-&lt;keyTag&gt;</code>, followed by the agent credential suffix if there is one. The chart repository is shared by all Targets in a namespace, and a re-push under a shared tag would break the earlier signature.</li>
-<li>The same key tag goes into the hash in the task name (<code>render-rel-&lt;release-name&gt;-&lt;hash&gt;</code>), so a task recreated for a new key cannot reuse the old task's Job and config Secret.</li>
-<li>A bootstrap RenderTask keeps its name and tag pattern, because its repository belongs to one Target. A new key still leads to a new bootstrap version, since the release tags in its input change.</li>
+<li>The key ID is the hex SHA-256 of the key's public half in DER SubjectPublicKeyInfo form (<code>v1alpha1.SigningKeyID</code>). The Target controller computes it from the Secret's <code>cosign.pub</code> without decrypting the private key. Before it pushes anything, and before it checks for an existing chart, the renderer decrypts the private key, derives its public key and fails unless its ID equals <code>signing.keyID</code>. The Job reads the Secret when its pod starts, so a task created before a key rotation, or a retry of it, would otherwise sign its tag with the new key. A key and password from different Secret versions fail the same way, either when decrypting or when comparing IDs. A config with <code>signing</code> but no <code>keyID</code> fails the same way.</li>
+<li>A release RenderTask carries the first 16 hex chars of the key ID in its tag, so it reads <code>v0.0.&lt;generation&gt;-&lt;pullhash&gt;-&lt;keyTag&gt;</code>, followed by the agent credential suffix if there is one. The chart repository is shared by all Targets in a namespace, and a re-push under a shared tag would break the earlier signature. The key ID is public, so the tag reveals nothing about the private key or its password.</li>
+<li>The same key tag goes into the hash in the task name (<code>render-rel-&lt;release-name&gt;-&lt;hash&gt;</code>), so a task created for a new key gets a new name.</li>
+<li>A bootstrap RenderTask keeps its name and tag pattern, because its repository belongs to one Target. A new key still leads to a new bootstrap version: the Target controller compares the bootstrap task's <code>spec.signing.keyID</code> as well as its input.</li>
+<li>Every RenderTask of a signed Target records a short sha256 over the Secret's <code>cosign.key</code>, <code>cosign.password</code> and <code>cosign.pub</code> in the annotation <code>solar.opendefense.cloud/signing-key-version</code>. A changed password keeps the key ID, and with it the task name and tag. So when a task has failed and that key data has changed since the Target controller creates the release task again under the same name, or the bootstrap under a new version. This is how fixing a wrong password renders again.</li>
 <li>Like <code>targetCredentialSecretRef</code>, creating or changing a RenderTask with <code>signingKeySecretRef</code> needs the verb <code>inject-target-credential</code> on <code>rendertasks</code>, so only solar-controller-manager can point a render Job at a key.</li>
 </ul>
 <h3 id="source-credentials-sourcesecretref">Source credentials (<code>sourceSecretRef</code>)<a class="headerlink" href="#source-credentials-sourcesecretref" title="Permanent link">¶</a></h3>

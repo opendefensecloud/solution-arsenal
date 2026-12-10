@@ -1815,6 +1815,8 @@
       
         
       
+        
+      
     
     
     
@@ -2049,6 +2051,34 @@
     
   
     Releases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operator-manual/signing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signing rendered charts
   
 
     
@@ -7219,9 +7249,15 @@ The key password is read from the COSIGN_PASSWORD environment variable.</p>
 <tbody>
 <tr>
 <td><code>keyPath</code> <em>string</em></td>
-<td>KeyPath is the path to the cosign private key mounted into the render job.</td>
+<td>KeyPath is the path to the cosign private key mounted into the render job.<br>The RenderTask controller sets it; it is empty in a RenderTask spec.</td>
 <td></td>
+<td>Optional: {} <br></td>
+</tr>
+<tr>
+<td><code>keyID</code> <em>string</em></td>
+<td>KeyID is the SigningKeyID of the public key this render must sign with.<br>The Target controller sets it whenever the task has a signing key. The<br>renderer refuses to push when the mounted private key does not belong to<br>it, so a task created before a key rotation never signs with the new key.</td>
 <td></td>
+<td>Optional: {} <br></td>
 </tr>
 </tbody>
 </table>
@@ -7449,7 +7485,7 @@ the public keys Flux verifies it with. Both fields are required.</p>
 <tbody>
 <tr>
 <td><code>solarPrivateKeySecretRef</code> <em><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core">LocalObjectReference</a></em></td>
-<td>SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br>Target's namespace, holding the cosign private key in "cosign.key" and its<br>password in "cosign.password". The render Jobs sign with it.</td>
+<td>SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br>Target's namespace, holding the cosign private key in "cosign.key", its<br>password in "cosign.password" and the public key in "cosign.pub". The<br>render Jobs sign with it. SolAr identifies the key by its public half.</td>
 <td></td>
 <td></td>
 </tr>
