@@ -8,7 +8,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { diagnosticCount, forEachDiagnostic, linter, setDiagnosticsEffect } from '@codemirror/lint'
-import { Compartment, EditorState, type Range } from '@codemirror/state'
+import { Compartment, EditorState, Transaction, type Range } from '@codemirror/state'
 import {
   Decoration,
   EditorView,
@@ -201,6 +201,7 @@ export function YamlField({
   const hasError = Boolean(validationMessage)
   const inlineHost = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
+  const movedState = useRef<EditorState | null>(null)
   const onChangeRef = useRef(onChange)
   const lastValue = useRef(value)
   const [configuration] = useState(() => new Compartment())
@@ -310,17 +311,55 @@ export function YamlField({
     if (!host) return
     // The portal mounts separately; move the live view only once its host exists.
     const editor = view.current!
+    movedState.current = editor.state
     host.append(editor.dom)
     editor.setTabFocusMode(false)
     editor.requestMeasure()
     return () => {
       if (view.current === editor && inlineHost.current) {
+        movedState.current = editor.state
         inlineHost.current.append(editor.dom)
         editor.setTabFocusMode(true)
         editor.requestMeasure()
       }
     }
   }, [])
+
+  function focusMovedEditor(event: Event) {
+    event.preventDefault()
+    const snapshot = movedState.current
+    movedState.current = null
+    const editor = view.current
+    if (!editor) return
+
+    editor.focus()
+    if (!snapshot || snapshot.doc !== editor.state.doc) return
+    editor.dispatch({
+      selection: snapshot.selection,
+      scrollIntoView: true,
+      annotations: Transaction.addToHistory.of(false),
+    })
+
+    // CodeMirror can still have the pre-move native selection cached.
+    const native = editor.contentDOM.ownerDocument.getSelection()
+    if (!native) return
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = native
+    const { anchor, head, from, empty, assoc } = snapshot.selection.main
+    if (
+      anchorNode &&
+      focusNode &&
+      editor.contentDOM.contains(anchorNode) &&
+      editor.contentDOM.contains(focusNode) &&
+      editor.posAtDOM(anchorNode, anchorOffset) === anchor &&
+      editor.posAtDOM(focusNode, focusOffset) === head
+    ) {
+      return
+    }
+
+    const anchorDOM = editor.domAtPos(anchor, empty ? assoc || 1 : anchor === from ? 1 : -1)
+    const headDOM = empty ? anchorDOM : editor.domAtPos(head, head === from ? 1 : -1)
+    native.setBaseAndExtent(anchorDOM.node, anchorDOM.offset, headDOM.node, headDOM.offset)
+  }
 
   const maximize = `Maximize ${label}`
   const restore = `Restore ${label}`
@@ -377,14 +416,8 @@ export function YamlField({
         <Dialog.Content
           aria-describedby={undefined}
           className="fixed inset-0 z-[60] flex flex-col gap-2 bg-background p-5 focus:outline-none"
-          onOpenAutoFocus={(event) => {
-            event.preventDefault()
-            view.current?.focus()
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            view.current?.focus()
-          }}
+          onOpenAutoFocus={focusMovedEditor}
+          onCloseAutoFocus={focusMovedEditor}
         >
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-lg font-semibold text-foreground">{label}</Dialog.Title>
