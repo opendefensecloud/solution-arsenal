@@ -8,14 +8,17 @@ package e2e
 import (
 	"bytes"
 	"cmp"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2171,6 +2174,7 @@ var _ = Describe("solar", Ordered, func() {
 				workDir  string
 				caPath   string
 				pub1     string
+				pub2     string
 				otherPub string
 			)
 
@@ -2182,11 +2186,17 @@ var _ = Describe("solar", Ordered, func() {
 				applyResource(testns, file)
 			}
 
+			// createKeySecret creates the signing key Secret from keyPath and, if
+			// writeKeyPair wrote one next to it, its public key.
 			createKeySecret := func(name, keyPath string) {
 				GinkgoHelper()
 
-				cmd := exec.Command(kubectlBinary, "create", "secret", "generic", name, "-n", testns,
-					"--from-file=cosign.key="+keyPath, "--from-literal=cosign.password="+keyPass)
+				args := []string{"create", "secret", "generic", name, "-n", testns,
+					"--from-file=cosign.key=" + keyPath, "--from-literal=cosign.password=" + keyPass}
+				if pubPath := publicKeyPath(keyPath); fileExists(pubPath) {
+					args = append(args, "--from-file=cosign.pub="+pubPath)
+				}
+				cmd := exec.Command(kubectlBinary, args...)
 				_, err := run(cmd)
 				Expect(err).NotTo(HaveOccurred())
 			}
@@ -2357,7 +2367,8 @@ var _ = Describe("solar", Ordered, func() {
 			})
 
 			It("keeps both signatures when two Targets with different keys share a Release", func() {
-				keyPath, pub2 := writeKeyPair(workDir, signTarget2)
+				var keyPath string
+				keyPath, pub2 = writeKeyPair(workDir, signTarget2)
 				createKeySecret(signTarget2, keyPath)
 				createSignedTarget(signTarget2, signRegistry, signTarget2)
 				expectBootstrapReady(signTarget2)
@@ -2383,7 +2394,8 @@ var _ = Describe("solar", Ordered, func() {
 			It("reports a wrong password as a failed render and pushes nothing", func() {
 				keyPath, pubPath := writeKeyPair(workDir, wrongPwKey)
 				cmd := exec.Command(kubectlBinary, "create", "secret", "generic", wrongPwKey, "-n", testns,
-					"--from-file=cosign.key="+keyPath, "--from-literal=cosign.password=not-the-password")
+					"--from-file=cosign.key="+keyPath, "--from-literal=cosign.password=not-the-password",
+					"--from-file=cosign.pub="+pubPath)
 				_, err := run(cmd)
 				Expect(err).NotTo(HaveOccurred())
 				createSignedTarget(wrongPwKey, signRegistry, wrongPwKey)
@@ -2419,7 +2431,7 @@ var _ = Describe("solar", Ordered, func() {
 
 				expectBootstrapReady(wrongPwKey)
 
-				// The failed release task is cleaned up once the new one exists.
+				// The failed release task is created again under its old name.
 				Eventually(func(g Gomega) {
 					cmd := exec.Command(kubectlBinary, "get", "rendertasks", "-n", testns, "-o",
 						fmt.Sprintf(`jsonpath={range .items[?(@.spec.ownerName==%q)]}{.spec.repository}{"\n"}{end}`, wrongPwKey))
@@ -2522,12 +2534,17 @@ var _ = Describe("solar", Ordered, func() {
 				]`, verifyFlux, repository, publicKeySecret))
 				applyPatched("bootstrap-helmrelease.yaml", fmt.Sprintf(`[
 					{"op": "replace", "path": "/metadata/name", "value": %q},
-					{"op": "replace", "path": "/spec/chartRef/name", "value": %q}
+					{"op": "replace", "path": "/spec/chartRef/name", "value": %q},
+					{"op": "add", "path": "/spec/install/disableWait", "value": true},
+					{"op": "add", "path": "/spec/upgrade/disableWait", "value": true}
 				]`, verifyFlux, verifyFlux))
 
 				Eventually(func() bool {
 					return getStatusCondition(testns, "ocirepositories.source.toolkit.fluxcd.io/"+verifyFlux, "SourceVerified")
 				}).Should(BeTrue())
+				Eventually(func() bool {
+					return getStatusCondition(testns, "helmreleases.helm.toolkit.fluxcd.io/"+verifyFlux, "Ready")
+				}, "5m").Should(BeTrue())
 
 				expectInnerSource("True")
 			})
@@ -2573,6 +2590,170 @@ var _ = Describe("solar", Ordered, func() {
 				Expect(revision).To(Equal(verifiedRevision))
 				Expect(revision).NotTo(ContainSubstring(tamperedDesc.Digest.String()))
 			})
+
+			// Runs last: it needs the Flux objects above and recovers the tampered
+			// release chart by moving the Target to new tags.
+			It("re-signs everything with a rotated key and garbage-collects the old tags", func() {
+				ctx := GinkgoT().Context()
+				zot := newZotClient(zotDeployHost)
+
+				// splitRef turns a renderedRefs reference into repository and tag.
+				splitRef := func(ref string) (string, string) {
+					repoTag := strings.TrimPrefix(ref, zotDeployHost+"/")
+					i := strings.LastIndex(repoTag, ":")
+
+					return repoTag[:i], repoTag[i+1:]
+				}
+
+				bootstrapVersion := func(g Gomega) int64 {
+					output, err := run(exec.Command(kubectlBinary, "get", "target", signTarget1, "-n", testns,
+						"-o", "jsonpath={.status.bootstrapVersion}"))
+					g.Expect(err).NotTo(HaveOccurred())
+					// The first bootstrap is version 0, which omitempty leaves out.
+					output = strings.TrimSpace(output)
+					if output == "" {
+						return 0
+					}
+					v, err := strconv.ParseInt(output, 10, 64)
+					g.Expect(err).NotTo(HaveOccurred())
+
+					return v
+				}
+
+				replaceSecret := func(name string, from ...string) {
+					GinkgoHelper()
+
+					args := append([]string{"create", "secret", "generic", name, "-n", testns, "--dry-run=client", "-o", "yaml"}, from...)
+					manifest, err := run(exec.Command(kubectlBinary, args...))
+					Expect(err).NotTo(HaveOccurred())
+					file := filepath.Join(workDir, name+"-secret.yaml")
+					Expect(os.WriteFile(file, []byte(manifest), 0o600)).To(Succeed())
+					_, err = run(exec.Command(kubectlBinary, "apply", "-n", testns, "-f", file))
+					Expect(err).NotTo(HaveOccurred())
+				}
+
+				By("recording the state before the rotation")
+				oldRelease, oldBootstrap := renderedRefs(signTarget1)
+				otherRelease, otherBootstrap := renderedRefs(signTarget2)
+				version := bootstrapVersion(Default)
+				innerRevision := innerSource(".status.artifact.revision")
+				_, oldReleaseTag := splitRef(oldRelease)
+				oldKeySuffix := oldReleaseTag[strings.LastIndex(oldReleaseTag, "-"):]
+				nextBootstrapTag := fmt.Sprintf("v0.0.%d", version+1)
+
+				By("adding the new public key, then swapping the private key in place")
+				newKeyPath, newPub := writeKeyPair(workDir, signTarget1+"-rotated")
+				replaceSecret(publicKeySecret, "--from-file=cosign.pub="+pub1, "--from-file=cosign-new.pub="+newPub)
+				replaceSecret(signTarget1, "--from-file=cosign.key="+newKeyPath, "--from-literal=cosign.password="+keyPass,
+					"--from-file=cosign.pub="+newPub)
+
+				By("waiting for the Target to re-render under new tags")
+				Eventually(func(g Gomega) {
+					output, err := run(exec.Command(kubectlBinary, "get", "rendertasks", "-n", testns, "-o",
+						fmt.Sprintf(`jsonpath={range .items[?(@.spec.ownerName==%q)]}{.spec.repository}{":"}{.spec.tag}{"\n"}{end}`, signTarget1)))
+					g.Expect(err).NotTo(HaveOccurred())
+					var releases, bootstraps []string
+					for _, repoTag := range getNonEmptyLines(output) {
+						switch {
+						case strings.Contains(repoTag, "/release-"+signRelease+":"):
+							releases = append(releases, repoTag)
+						case strings.Contains(repoTag, "/bootstrap-"+signTarget1+":"):
+							bootstraps = append(bootstraps, repoTag)
+						}
+					}
+					g.Expect(releases).To(HaveLen(1), "release tasks: %s", output)
+					g.Expect(releases[0]).NotTo(HaveSuffix(oldKeySuffix))
+					g.Expect(bootstraps).To(Equal([]string{fmt.Sprintf("%s/bootstrap-%s:%s", testns, signTarget1, nextBootstrapTag)}))
+					g.Expect(bootstrapVersion(g)).To(Equal(version + 1))
+
+					// BootstrapReady was already True, so it only counts with the new version.
+					msg, err := run(exec.Command(kubectlBinary, "get", "target", signTarget1, "-n", testns, "-o",
+						`jsonpath={.status.conditions[?(@.type=="BootstrapReady")].status}/{.status.conditions[?(@.type=="BootstrapReady")].message}`))
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(msg).To(HavePrefix("True/"))
+					g.Expect(msg).To(ContainSubstring(nextBootstrapTag))
+				}, "5m", "5s").Should(Succeed())
+
+				By("verifying the new charts with the new key only")
+				expectSignedBy(signTarget1, newPub)
+				newRelease, newBootstrap := renderedRefs(signTarget1)
+				for _, ref := range []string{newRelease, newBootstrap} {
+					verified, err := cosignVerify(ref, pub1, caPath)
+					Expect(err).To(HaveOccurred(), "cosign accepted the old key for %s: %s", ref, verified)
+					Expect(verified).To(ContainSubstring("no matching signatures"))
+				}
+
+				By("waiting for the old tags to be garbage-collected")
+				Eventually(func(g Gomega) {
+					for _, ref := range []string{oldRelease, oldBootstrap} {
+						repository, tag := splitRef(ref)
+						repo, err := zot.Repository(ctx, repository)
+						g.Expect(err).NotTo(HaveOccurred())
+						_, err = repo.Resolve(ctx, tag)
+						g.Expect(errors.Is(err, errdef.ErrNotFound)).To(BeTrue(), "%s still exists: %v", ref, err)
+					}
+
+					output, err := run(exec.Command(kubectlBinary, "get", "renderartifacts", "-n", testns, "-o",
+						`jsonpath={range .items[*]}{.spec.repository}{":"}{.spec.tag}{"\n"}{end}`))
+					g.Expect(err).NotTo(HaveOccurred())
+					for _, ref := range []string{oldRelease, oldBootstrap} {
+						repository, tag := splitRef(ref)
+						g.Expect(getNonEmptyLines(output)).NotTo(ContainElement(repository+":"+tag), "RenderArtifact for %s still exists", ref)
+					}
+				}, "2m", "5s").Should(Succeed())
+
+				By("leaving the other Target on its own key")
+				release2, bootstrap2 := renderedRefs(signTarget2)
+				Expect(release2).To(Equal(otherRelease))
+				Expect(bootstrap2).To(Equal(otherBootstrap))
+				expectSignedBy(signTarget2, pub2)
+
+				By("letting Flux verify the new charts while both public keys are present")
+				Eventually(func(g Gomega) {
+					requestReconcile(g)
+					output, err := run(exec.Command(kubectlBinary, "get", "ocirepositories.source.toolkit.fluxcd.io", verifyFlux,
+						"-n", testns, "-o", `jsonpath={.status.conditions[?(@.type=="SourceVerified")].status}/{.status.artifact.revision}`))
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(HavePrefix("True/" + nextBootstrapTag + "@"))
+				}, "5m", "5s").Should(Succeed())
+				expectInnerSource("True")
+				Expect(innerSource(".status.artifact.revision")).NotTo(Equal(innerRevision))
+
+				By("dropping the old public key")
+				replaceSecret(publicKeySecret, "--from-file=cosign-new.pub="+newPub)
+
+				// Flux does not verify an unchanged revision again when only the Secret
+				// changes. A spec change bumps the generation and forces it. The inner
+				// source belongs to the bootstrap HelmRelease, whose drift correction
+				// may undo the patch; that bumps the generation again, so the check
+				// still converges.
+				for _, name := range []string{verifyFlux, innerSource(".metadata.name")} {
+					_, err := run(exec.Command(kubectlBinary, "patch", "ocirepositories.source.toolkit.fluxcd.io", name,
+						"-n", testns, "--type=merge", "-p", `{"spec":{"interval":"9m59s"}}`))
+					Expect(err).NotTo(HaveOccurred())
+				}
+				for _, sel := range [][]string{{verifyFlux}, {"-l", innerSelector}} {
+					Eventually(func(g Gomega) {
+						args := append([]string{"get", "ocirepositories.source.toolkit.fluxcd.io", "-n", testns}, sel...)
+						// A named get returns the object, a selector a list.
+						fields := `{.metadata.generation}/{.status.conditions[?(@.type=="SourceVerified")].observedGeneration}/{.status.conditions[?(@.type=="SourceVerified")].status}`
+						if sel[0] == "-l" {
+							fields = `{range .items[*]}{.metadata.generation}/{.status.conditions[?(@.type=="SourceVerified")].observedGeneration}/{.status.conditions[?(@.type=="SourceVerified")].status}{"\n"}{end}`
+						}
+						args = append(args, "-o", "jsonpath="+fields)
+						output, err := run(exec.Command(kubectlBinary, args...))
+						g.Expect(err).NotTo(HaveOccurred())
+						lines := getNonEmptyLines(output)
+						g.Expect(lines).To(HaveLen(1), "unexpected sources %q", output)
+						for _, line := range lines {
+							parts := strings.Split(line, "/")
+							g.Expect(parts).To(HaveLen(3), "unexpected status line %q", line)
+							g.Expect(parts[1]).To(Equal(parts[0]), "not verified since the patch: %q", line)
+							g.Expect(parts[2]).To(Equal("True"), "not verified with the new key only: %q", line)
+						}
+					}, "2m", "5s").Should(Succeed())
+				}
+			})
 		})
 	})
 
@@ -2589,8 +2770,10 @@ var _ = Describe("solar", Ordered, func() {
 			workDir     string
 		)
 
-		// writeConfig writes a renderer config that signs with keyPath.
-		writeConfig := func(name, keyPath string) string {
+		// writeConfigFor writes a renderer config that signs with keyPath under
+		// the key ID of idKeyPath, as the controller would for a task created for
+		// that key.
+		writeConfigFor := func(name, keyPath, idKeyPath string) string {
 			GinkgoHelper()
 
 			config := solarv1alpha1.RendererConfig{
@@ -2617,7 +2800,13 @@ var _ = Describe("solar", Ordered, func() {
 			}
 
 			if keyPath != "" {
-				config.Signing = &solarv1alpha1.SigningConfig{KeyPath: keyPath}
+				// A missing key gets a placeholder ID: the renderer rejects the
+				// key before it compares IDs.
+				keyID := "absent"
+				if pubPath := publicKeyPath(idKeyPath); fileExists(pubPath) {
+					keyID = signingKeyID(pubPath)
+				}
+				config.Signing = &solarv1alpha1.SigningConfig{KeyPath: keyPath, KeyID: keyID}
 			}
 
 			data, err := yaml.Marshal(config)
@@ -2627,6 +2816,13 @@ var _ = Describe("solar", Ordered, func() {
 			Expect(os.WriteFile(path, data, 0o600)).To(Succeed())
 
 			return path
+		}
+
+		// writeConfig writes a renderer config that signs with keyPath.
+		writeConfig := func(name, keyPath string) string {
+			GinkgoHelper()
+
+			return writeConfigFor(name, keyPath, keyPath)
 		}
 
 		runRenderer := func(configPath string) (string, error) {
@@ -2713,6 +2909,24 @@ var _ = Describe("solar", Ordered, func() {
 			Expect(output).To(ContainSubstring("invalid signing key"))
 			Expect(output).NotTo(ContainSubstring("Pushed result to"))
 		})
+
+		It("refuses to push with a key other than the task's", func() {
+			// A task named for one key whose pod mounts another, as after a key
+			// rotation. The chart exists from earlier specs, so neither a push nor
+			// the existing-chart shortcut may happen.
+			keyPath, pubPath := writeKeyPair(workDir, "rotated")
+			otherPath, _ := writeKeyPair(workDir, "named")
+
+			output, err := runRenderer(writeConfigFor("mismatch", keyPath, otherPath))
+			Expect(err).To(HaveOccurred())
+			Expect(output).To(ContainSubstring("is not the key"))
+			Expect(output).NotTo(ContainSubstring("Pushed result to"))
+			Expect(output).NotTo(ContainSubstring("already exists"))
+
+			verified, err := cosignVerify(chartRef, pubPath, caPath)
+			Expect(err).To(HaveOccurred(), "the mismatched key signed the chart: %s", verified)
+			Expect(verified).To(ContainSubstring("no matching signatures"))
+		})
 	})
 })
 
@@ -2730,6 +2944,34 @@ func writeKeyPair(dir, name string) (string, string) {
 	Expect(os.WriteFile(pubPath, keys.PublicBytes, 0o600)).To(Succeed())
 
 	return keyPath, pubPath
+}
+
+// publicKeyPath is where writeKeyPair puts the public half of keyPath.
+func publicKeyPath(keyPath string) string {
+	return strings.TrimSuffix(keyPath, ".key") + ".pub"
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+
+	return err == nil
+}
+
+// signingKeyID returns the key ID of the public key at pubPath, as the
+// controller computes it from cosign.pub.
+func signingKeyID(pubPath string) string {
+	GinkgoHelper()
+
+	data, err := os.ReadFile(pubPath)
+	Expect(err).NotTo(HaveOccurred())
+	block, _ := pem.Decode(data)
+	Expect(block).NotTo(BeNil())
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	Expect(err).NotTo(HaveOccurred())
+	id, err := solarv1alpha1.SigningKeyID(pub)
+	Expect(err).NotTo(HaveOccurred())
+
+	return id
 }
 
 // cosignVerify checks the signature of ref against the public key, trusting the

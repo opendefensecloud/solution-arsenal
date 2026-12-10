@@ -16,8 +16,9 @@ import (
 // the public keys Flux verifies it with. Both fields are required.
 type TargetSigningApplyConfiguration struct {
 	// SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the
-	// Target's namespace, holding the cosign private key in "cosign.key" and its
-	// password in "cosign.password". The render Jobs sign with it.
+	// Target's namespace, holding the cosign private key in "cosign.key", its
+	// password in "cosign.password" and the public key in "cosign.pub". The
+	// render Jobs sign with it. SolAr identifies the key by its public half.
 	SolarPrivateKeySecretRef *v1.LocalObjectReference `json:"solarPrivateKeySecretRef,omitempty"`
 	// TargetPublicKeySecretName names a Secret on the target cluster holding one
 	// or more cosign public keys ("*.pub") that Flux verifies the release charts

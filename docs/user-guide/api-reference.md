@@ -1216,7 +1216,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `keyPath` _string_ | KeyPath is the path to the cosign private key mounted into the render job. |  |  |
+| `keyPath` _string_ | KeyPath is the path to the cosign private key mounted into the render job.<br />The RenderTask controller sets it; it is empty in a RenderTask spec. |  | Optional: \{\} <br /> |
+| `keyID` _string_ | KeyID is the SigningKeyID of the public key this render must sign with.<br />The Target controller sets it whenever the task has a signing key. The<br />renderer refuses to push when the mounted private key does not belong to<br />it, so a task created before a key rotation never signs with the new key. |  | Optional: \{\} <br /> |
 
 
 #### Target
@@ -1332,7 +1333,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `solarPrivateKeySecretRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br />Target's namespace, holding the cosign private key in "cosign.key" and its<br />password in "cosign.password". The render Jobs sign with it. |  |  |
+| `solarPrivateKeySecretRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the<br />Target's namespace, holding the cosign private key in "cosign.key", its<br />password in "cosign.password" and the public key in "cosign.pub". The<br />render Jobs sign with it. SolAr identifies the key by its public half. |  |  |
 | `targetPublicKeySecretName` _string_ | TargetPublicKeySecretName names a Secret on the target cluster holding one<br />or more cosign public keys ("*.pub") that Flux verifies the release charts<br />with. SolAr renders this name into the per-release OCIRepositories but never<br />reads the Secret itself. It must live in the namespace those<br />OCIRepositories are created in. |  |  |
 
 
