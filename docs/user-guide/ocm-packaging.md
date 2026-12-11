@@ -1,4 +1,7 @@
-# OCM Packaging Contract
+---
+title: OCM Packaging Contract
+weight: 10
+---
 
 SolAr lists and deploys applications that are packaged as
 [OCM](https://ocm.software) components. An OCM component must satisfy the

@@ -1,3 +1,5 @@
-# Helm
+---
+title: Helm
+---
 
-{% include "../../../charts/solar/README.md" %}
+{{% include-file "../../../charts/solar/README.md" %}}

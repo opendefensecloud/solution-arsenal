@@ -1,9 +1,8 @@
 ---
+title: kro Integration
 status: draft
 date: 2026-03-16
 ---
-
-# kro Integration
 
 ## Motivation
 

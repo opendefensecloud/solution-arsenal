@@ -1,4 +1,7 @@
-# Helm Values Templating
+---
+title: Helm Values Templating
+weight: 50
+---
 
 SolAr supports an optional **values template** that ships alongside a Helm
 chart inside an OCM component. The template is rendered once per `Target`,
@@ -293,11 +296,11 @@ reference or a bare host resolves to the same entry. SolAr populates the
 mapping at host granularity, because `Registry.spec.hostname` is
 host-scoped.
 
-!!! warning "Always guard the output"
-A host with no matching `RegistryBinding` yields an empty string. Use
-`{{- with pullSecretFor ... }}` as above so the `imagePullSecrets`
-block is omitted entirely rather than emitting `name: ""`, which
-Kubernetes rejects.
+> [!WARNING] Always guard the output
+> A host with no matching `RegistryBinding` yields an empty string. Use
+> `{{- with pullSecretFor ... }}` as above so the `imagePullSecrets`
+> block is omitted entirely rather than emitting `name: ""`, which
+> Kubernetes rejects.
 
 If the controller runs with strict registry binding enabled, a resource
 whose host has no `RegistryBinding` fails the release before a

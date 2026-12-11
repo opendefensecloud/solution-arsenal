@@ -1,9 +1,9 @@
 ---
+title: "Catalog Chaining: Catalog-Index Model"
+weight: 190
 status: proposed
 date: 2026-08-21
 ---
-
-# Catalog Chaining: Catalog-Index Model
 
 > **Decision at a glance.** The source keeps a **small, signed index** of its catalog — its
 > **catalog index**: OCM package **digests, not the artifacts** — and each destination reads

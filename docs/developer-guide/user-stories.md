@@ -1,4 +1,7 @@
-# User Stories
+---
+title: User Stories
+weight: 100
+---
 
 ## Application Catalog
 

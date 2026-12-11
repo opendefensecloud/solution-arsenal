@@ -1,4 +1,7 @@
-# Agent Registration
+---
+title: Agent Registration
+weight: 30
+---
 
 Every `Target` gets its own `solar-agent`. The agent reports the state of the
 target cluster back to SolAr by updating one `TargetReport`. This page explains
@@ -32,7 +35,7 @@ agent and every other bound Release on its own.
 
 On the target cluster, create a pull Secret for the render registry, an
 `OCIRepository` and a `HelmRelease`. The following objects are taken from the
-[walk-through](../walk-through/03-bootstrap.md#create-a-helm-release-for-the-bootstrap-chart).
+[walk-through](../getting-started/walk-through/03-bootstrap.md#create-a-helm-release-for-the-bootstrap-chart).
 Replace the registry host, the namespace and the Target name with your values.
 The URL has the form `oci://<render-registry>/<namespace>/bootstrap-<target>`.
 

@@ -1,4 +1,7 @@
-# Rendering Pipeline
+---
+title: Rendering Pipeline
+weight: 40
+---
 
 This document describes how SolAr renders Helm charts for deployment targets and how the resulting FluxCD resources relate to each other.
 
@@ -89,7 +92,7 @@ Each release is keyed in the bootstrap input by its **`uniqueName`** — the sam
 
 ### Bootstrap Versioning
 
-The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes. It is also incremented when the last ReleaseBinding is removed, so a version is never rendered twice (see [Removing the last ReleaseBinding](./target_controller.md#removing-the-last-releasebinding)).
+The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes. It is also incremented when the last ReleaseBinding is removed, so a version is never rendered twice (see [Removing the last ReleaseBinding](./controllers/target_controller.md#removing-the-last-releasebinding)).
 
 ## HelmRelease Hierarchy
 
@@ -153,7 +156,7 @@ This matters because release chart paths are scoped by namespace rather than by 
 
 Bootstrap charts are never shared this way: their path includes the target name, so each Target's bootstrap artifact has exactly one binding.
 
-See the [RenderArtifact controller](./renderartifact_controller.md) for the reference-counting and OCI cleanup details.
+See the [RenderArtifact controller](./controllers/renderartifact_controller.md) for the reference-counting and OCI cleanup details.
 
 ## Registry Layout
 
