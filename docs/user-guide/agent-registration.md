@@ -39,6 +39,12 @@ On the target cluster, create a pull Secret for the render registry, an
 Replace the registry host, the namespace and the Target name with your values.
 The URL has the form `oci://<render-registry>/<namespace>/bootstrap-<target>`.
 
+If the Target has a signing key, first create the public key Secret in the
+`OCIRepository`'s namespace and add `spec.verify` to the `OCIRepository` below,
+so Flux verifies the bootstrap chart from the first pull on. See [Verify
+the bootstrap chart at first
+contact](../operator-manual/signing.md#verify-the-bootstrap-chart-at-first-contact).
+
 ```yaml
 # regcred.yaml
 apiVersion: v1
