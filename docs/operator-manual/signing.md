@@ -3,39 +3,61 @@ title: Signing rendered charts
 ---
 
 This page is for operators of a SolAr installation, more precisely for whoever
-provides the target clusters. It covers how to give a Target a signing key and
-how to rotate that key. For how signing works inside SolAr, see the [Target
+provides the target clusters. It covers how to give a Target a signing key, how
+to have Flux verify the charts from the first contact on, how to rotate or
+revoke the key, and how to find out why verification fails. For how signing
+works inside SolAr, see the [Target
 controller](../developer-guide/controllers/target_controller.md) and [ADR
 014](../developer-guide/adrs/014-artifact-signing.md).
 
+## What a signature proves
+
+SolAr signs every chart it renders for a signed Target, the release charts and
+the bootstrap chart, with that Target's cosign key. Flux on the target cluster
+verifies the release charts with the public key before it uses them, and the
+bootstrap chart once you add `verify` to its OCIRepository (see [Verify the
+bootstrap chart at first contact](#verify-the-bootstrap-chart-at-first-contact)).
+A valid signature proves that SolAr rendered the chart for this Target and that
+nobody changed it since. The charts the releases pull from the components'
+source registries are not signed by SolAr.
+
+It does not prove that the chart is the newest one. An older chart SolAr signed
+for the same Target still verifies, so whoever can write to the render registry
+can move tags back to it. And since SolAr can read the private key, a
+compromised SolAr can sign anything.
+
+Give each Target its own keypair, so that a leaked key affects one Target only,
+and back up each private key: SolAr does not create or store keys.
+
 ## Give a Target a signing key
 
-Each Target can have its own cosign keypair. SolAr signs every chart it renders
-for the Target, the release charts and the bootstrap chart, with the private
-key. Flux on the target cluster verifies them with the public key.
-
 1. Create a keypair with `cosign generate-key-pair`.
-2. On the SolAr cluster, in the Target's namespace, create a Secret with the
+2. On the SolAr cluster, in the Target's namespace (`<target-namespace>`
+   below), create a Secret with the
    private key in `cosign.key`, its password in `cosign.password` and the
    public key in `cosign.pub`. SolAr identifies the key by its public half:
 
     ```sh
-    kubectl create secret generic my-target-signing -n <namespace> \
+    kubectl create secret generic my-target-signing -n <target-namespace> \
       --from-file=cosign.key=cosign.key --from-literal=cosign.password=<password> \
       --from-file=cosign.pub=cosign.pub
     ```
 
-    `cosign generate-key-pair k8s://<namespace>/my-target-signing` creates
+    `cosign generate-key-pair k8s://<target-namespace>/my-target-signing` creates
     such a Secret directly.
 
 3. On the target cluster, in the namespace the bootstrap chart is installed
-   into (where it creates the release OCIRepositories), create a Secret with
-   the public key. Any key ending in `.pub` is used:
+   into (`<namespace>` below, where it creates the release OCIRepositories),
+   create a Secret with the public key. Any key ending in `.pub` is used:
 
     ```sh
     kubectl create secret generic my-target-cosign-pub -n <namespace> \
       --from-file=cosign.pub=cosign.pub
     ```
+
+    The public key has to reach the target cluster on a path you trust, not
+    through SolAr or its registry: it is what tells a genuine chart from a
+    forged one.
 
 4. Set `spec.signing` on the Target:
 
@@ -48,12 +70,93 @@ key. Flux on the target cluster verifies them with the public key.
     ```
 
 The Target's `SigningKeyResolved` condition shows whether SolAr found a valid
-key. A wrong password, or a `cosign.pub` that does not belong to `cosign.key`,
-shows as `ReleasesRendered` `ReleaseFailed`, with the reason in the render
-Job's log. Fix the Secret, and SolAr renders the failed charts again. The bootstrap chart renders `spec.verify` with
-`targetPublicKeySecretName` on every release OCIRepository. To have Flux also
-verify the bootstrap chart itself, add the same `verify` block to the
-OCIRepository you created for it.
+key. A wrong password or a mismatched `cosign.pub` only shows once a render
+fails, see [Troubleshooting](#troubleshooting).
+
+## Verify the bootstrap chart at first contact
+
+The bootstrap chart decides which releases the target cluster runs and with
+which public key it verifies them. Verify it from the first pull on: add
+`spec.verify` to the bootstrap OCIRepository you create at [first
+contact](../user-guide/agent-registration.md#first-contact-manual), with the
+public key Secret from step 3 above. The Secret has to be in the
+OCIRepository's namespace:
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: solar-bootstrap
+  namespace: <namespace>
+spec:
+  interval: 5m0s
+  url: oci://<render-registry>/<target-namespace>/bootstrap-<target>
+  layerSelector:
+    mediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+    operation: copy
+  ref:
+    semver: ">=0.0.0"
+  secretRef:
+    name: regcred
+  verify:
+    provider: cosign
+    secretRef:
+      name: my-target-cosign-pub
+```
+
+Create the public key Secret first. Without it Flux pulls nothing, and with
+`verify.secretRef` left out it tries keyless verification against the public
+Sigstore instance, which fails for charts SolAr signed.
+
+## Check that it works
+
+On the SolAr cluster, the Target's `SigningKeyResolved` is `True`, and the
+chart references of the Target's RenderTasks are in `status.chartURL`:
+
+```sh
+kubectl get rendertasks -n <target-namespace> -o custom-columns=NAME:.metadata.name,CHART:.status.chartURL
+```
+
+Log in to the render registry first. For a registry with a private CA, point
+`SSL_CERT_FILE` at the CA bundle. Then check a chart with the public key, leaving
+out the `oci://` prefix of `chartURL`. SolAr does not upload signatures to a
+transparency log, so tell cosign not to look for one:
+
+```sh
+cosign login <registry>
+cosign verify --key cosign.pub --insecure-ignore-tlog=true <registry>/<repository>:<tag>
+```
+
+On the target cluster, the bootstrap OCIRepository and every release
+OCIRepository report `SourceVerified` `True`:
+
+```sh
+kubectl get ocirepositories -n <namespace> \
+  -o custom-columns='NAME:.metadata.name,VERIFIED:.status.conditions[?(@.type=="SourceVerified")].status,MESSAGE:.status.conditions[?(@.type=="SourceVerified")].message'
+```
+
+The list also holds an OCIRepository per release chart that pulls the
+component's own chart from its source registry. These have no `SourceVerified`,
+because SolAr does not sign them. The signed release chart pins such a chart by
+digest only if the component's OCM resource references it by digest. A chart
+referenced by tag alone can be replaced in the source registry without any
+check noticing.
+
+With the [solar-agent](./solar-agent.md), the Target page shows the same as a
+`Verified` label on each release.
+
+## Turn on signing for a running Target
+
+A Target that already runs unsigned charts can be switched without downtime:
+
+1. Create the public key Secret on the target cluster (step 3 of [Give a Target
+   a signing key](#give-a-target-a-signing-key)).
+2. Create the private key Secret and set `spec.signing` on the Target (steps 2
+   and 4). SolAr renders and signs all charts again under new tags, and the
+   Target's `status.bootstrapVersion` goes up.
+3. Once `BootstrapReady` is `True` with the new version, add `verify` to your
+   bootstrap OCIRepository. Adding it earlier only makes Flux reject the
+   unsigned bootstrap chart and keep running the last one it pulled.
 
 ## Rotating a key
 
@@ -99,3 +202,112 @@ running unnoticed.
 Switching back to the old key before step 3 is done is safe: renders of the
 old key that failed during the rotation run again, because the key Secret
 changed since they failed.
+
+## Revoking a compromised key
+
+If the private key may have leaked, stop trusting it at once instead of
+waiting for the new charts:
+
+1. **Swap the private key** as in step 2 of [Rotating a key](#rotating-a-key).
+2. **Replace the public key** in the Secrets on the target cluster with the
+   new one only, in the same step.
+3. **Wait for the new charts** as in step 3 of [Rotating a
+   key](#rotating-a-key). Until then, each source still on a chart of the old
+   key fails with `VerificationError` (Flux 2.10 and later, at its next
+   reconcile). It keeps its last artifact, so the workload keeps running, but
+   it takes no update. This clears once the new bootstrap chart is pulled.
+
+    If the bootstrap OCIRepository does not move to
+    `v0.0.<bootstrapVersion>`, the Target's current `status.bootstrapVersion`,
+    check its `status.artifact.revision` and the tags of the bootstrap
+    repository. On Flux 2.10 and later it shows `VerificationError`, earlier
+    versions show no error at all. Whoever has the leaked key and write access
+    to the render registry can push a higher version signed with it, with or
+    without the `v` prefix, and Flux keeps picking the highest one
+    (`semver: ">=0.0.0"`). Delete every version above
+    `v0.0.<bootstrapVersion>`. Flux then moves to SolAr's chart by itself.
+    With the registry API, for example (add `--cacert <ca-bundle>` for a
+    private CA):
+
+    ```sh
+    curl -u <user>:<password> https://<registry>/v2/<target-namespace>/bootstrap-<target>/tags/list
+    curl -u <user>:<password> -X DELETE https://<registry>/v2/<target-namespace>/bootstrap-<target>/manifests/<tag>
+    ```
+
+    Some registries delete a manifest only by its digest, not by its tag.
+
+    If there is no higher version, the current one was overwritten, which
+    SolAr does not push again. Revoke the write credentials of the render
+    registry, then swap the private key once more (steps 1 and 2 with another
+    new keypair). SolAr then renders everything again under new tags.
+
+4. **Check what the target cluster has installed.** A forged chart signed with
+   the leaked key and pulled before the swap could still be installed, and a
+   source that fetched the new chart says nothing about whether Helm installed
+   it. On the SolAr cluster, list the digests SolAr pushed:
+
+    ```sh
+    kubectl get renderartifacts -n <target-namespace> \
+      -o custom-columns=CHART:.status.chartURL,DIGEST:.status.digest
+    ```
+
+    On the target cluster, the HelmReleases of SolAr's charts, chart
+    `bootstrap-<target>` and each chart `release-<release>`, must be `Ready`,
+    with a chart version that ends in the first 12 hex characters of its
+    chart's digest. A forged chart is `Ready` too, so the digest is what
+    tells them apart. The other HelmReleases install the components' own
+    charts, which SolAr doesn't render:
+
+    ```sh
+    kubectl get helmreleases -n <namespace> \
+      -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,CHART:.status.history[0].chartName,VERSION:.status.history[0].chartVersion'
+    ```
+
+    helm-controller appends the digest to the version unless it runs with
+    `--feature-gates=DisableChartDigestTracking=true`. Without it, this check
+    is not possible. Don't rely on the [solar-agent](./solar-agent.md) here: its
+    own chart may have been forged with the leaked key as well.
+
+    If a forged chart was installed at any point, treat the target cluster as
+    compromised. Helm removes the chart's own resources once SolAr's chart
+    replaces it, but not what its workloads did while it ran.
+
+## Troubleshooting
+
+### On the SolAr cluster
+
+Render Jobs run in the Target's namespace, named `render-<rendertask>`. A Job
+that succeeds is deleted right away. A failed one is kept for an hour, or for
+the Release's `spec.failedJobTTL` if it sets one, so read its log soon. The last
+line holds the error. During a rotation, a render of the old key that starts
+after the swap fails with `signing key <id> is not the key <id> this task was
+created for`. That is expected and sets no condition on the Target:
+
+```sh
+kubectl get jobs -n <target-namespace>
+kubectl logs -n <target-namespace> job/<job>
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `SigningKeyResolved` `False`, reason `NotFound` | The Secret named by `solarPrivateKeySecretRef` does not exist in the Target's namespace. | Create it, or fix the name. |
+| `SigningKeyResolved` `False`, reason `InvalidSigningKey` | `cosign.key` is missing or not an encrypted cosign key, or `cosign.pub` is missing or not a PEM public key. The message names which. | Fix the Secret. |
+| `ReleasesRendered` `False`, reason `ReleaseFailed`, or `BootstrapReady` `False`, reason `Failed`; Job log `failed to load key: decrypt: encrypted: decryption failed` | `cosign.password` is wrong. | Fix the password. SolAr renders the failed charts again. |
+| `ReleasesRendered` `False`, reason `ReleaseFailed`, or `BootstrapReady` `False`, reason `Failed`; Job log `signing key <id> is not the key <id> this task was created for` | `cosign.pub` does not belong to `cosign.key`. | Put the matching public key into `cosign.pub`. |
+
+### On the target cluster
+
+A failed verification sets the OCIRepository's `Ready` to `False` with reason
+`VerificationError`. Flux keeps the last chart it verified and retries with
+backoff, so the HelmRelease stays `Ready` and the workload keeps running, but
+it takes no update. Read the reason from `SourceVerified` (see [Check that it
+works](#check-that-it-works)):
+
+| `SourceVerified` message | Cause | Fix |
+|---|---|---|
+| `failed to verify the signature using provider 'cosign': secrets "<name>" not found` | The public key Secret is missing, or is in another namespace than the OCIRepository. | Create it in the OCIRepository's namespace. |
+| `failed to verify the signature using provider 'cosign': no matching signatures were found for '<chart>'` | No key ending in `.pub` in the Secret verifies the chart: the Secret holds another Target's key, the key was rotated without step 1, the Secret has no key ending in `.pub`, the chart was rendered before signing was turned on, or the chart was changed after signing. | Compare the public key with the Target's `cosign.pub`. Check the chart with `cosign verify`. If the right key fails, treat the chart as tampered. |
+| `failed to verify the signature using provider 'cosign keyless': …` | `verify.secretRef` is missing on your bootstrap OCIRepository. | Add it. |
+
+Fixing the Secret needs no further step: Flux retries the verification by
+itself.
