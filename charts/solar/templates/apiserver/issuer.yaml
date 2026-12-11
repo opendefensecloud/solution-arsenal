@@ -1,4 +1,8 @@
 {{- if and .Values.apiserver.enabled .Values.certManager.enabled .Values.certManager.issuer.create }}
+{{- $issuer := .Values.certManager.issuer }}
+{{- if gt (len (compact (list $issuer.selfSigned $issuer.ca.enabled $issuer.acme.enabled))) 1 }}
+{{- fail "set only one of certManager.issuer.selfSigned, certManager.issuer.ca.enabled and certManager.issuer.acme.enabled (selfSigned defaults to true)" }}
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: {{ .Values.certManager.issuer.kind }}
 metadata:
@@ -11,16 +15,18 @@ spec:
   selfSigned: {}
   {{- else if .Values.certManager.issuer.ca.enabled }}
   ca:
-    secretName: {{ .Values.certManager.issuer.ca.secretName }}
+    secretName: {{ required "certManager.issuer.ca.secretName is required when certManager.issuer.ca.enabled=true" .Values.certManager.issuer.ca.secretName }}
   {{- else if .Values.certManager.issuer.acme.enabled }}
   acme:
-    server: {{ .Values.certManager.issuer.acme.server }}
+    server: {{ required "certManager.issuer.acme.server is required when certManager.issuer.acme.enabled=true" .Values.certManager.issuer.acme.server }}
     email: {{ .Values.certManager.issuer.acme.email }}
     privateKeySecretRef:
-      name: {{ .Values.certManager.issuer.acme.privateKeySecretRef }}
+      name: {{ required "certManager.issuer.acme.privateKeySecretRef is required when certManager.issuer.acme.enabled=true" .Values.certManager.issuer.acme.privateKeySecretRef }}
     solvers:
       - http01:
           ingress:
             class: nginx
+  {{- else }}
+  {{- fail "certManager.issuer.create=true needs one of certManager.issuer.selfSigned, certManager.issuer.ca.enabled or certManager.issuer.acme.enabled; set certManager.issuer.create=false to use an existing issuer" }}
   {{- end }}
 {{- end }}
