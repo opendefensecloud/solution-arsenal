@@ -69,10 +69,10 @@ export function PipelinePage() {
     const map = new Map<string, ReleaseBinding>()
     for (const b of allBindings) {
       const targetNs = b.spec.targetRef.namespace || b.metadata.namespace
-      map.set(
-        `${b.metadata.namespace}/${b.spec.releaseRef.name}/${targetNs}/${b.spec.targetRef.name}`,
-        b
-      )
+      const key = `${b.metadata.namespace}/${b.spec.releaseRef.name}/${targetNs}/${b.spec.targetRef.name}`
+      const prev = map.get(key)
+      if (!prev || getCondition(prev.status?.conditions, 'Deployed')?.reason === 'Filtered')
+        map.set(key, b)
     }
     return map
   }, [allBindings])

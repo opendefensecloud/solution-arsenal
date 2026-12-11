@@ -37,8 +37,8 @@ vi.mock('@/api/queries', () => ({
 vi.mock('@/hooks/useSSE', () => ({ useSSE: () => {} }))
 vi.mock('@/hooks/useNamespace', () => ({ useNamespace: () => ({ namespace: 'team-a' }) }))
 
-const binding = (deployed?: Partial<Condition>): ReleaseBinding => ({
-  metadata: { name: 'app-edge-01', namespace: 'team-a', creationTimestamp: NOW },
+const binding = (deployed?: Partial<Condition>, name = 'app-edge-01'): ReleaseBinding => ({
+  metadata: { name, namespace: 'team-a', creationTimestamp: NOW },
   spec: { targetRef: { name: 'edge-01' }, releaseRef: { name: 'app' } },
   status: deployed && {
     conditions: [
@@ -75,6 +75,17 @@ describe('PipelinePage', () => {
     renderPage()
 
     expect(await screen.findByTitle('no grant')).toBeTruthy()
+  })
+
+  it('follows the accepted binding when another one for the same cell is filtered', async () => {
+    bindings.items = [
+      binding({ status: 'True', reason: 'Ready' }, 'manual'),
+      binding({ reason: 'Filtered', message: 'duplicate' }, 'from-profile'),
+    ]
+    renderPage()
+
+    expect(await screen.findAllByText('Pending')).toHaveLength(2)
+    expect(screen.queryByText('Skipped')).toBeNull()
   })
 
   it('shows a bound, unrendered binding as Pending', async () => {
