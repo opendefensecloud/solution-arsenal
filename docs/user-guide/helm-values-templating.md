@@ -95,6 +95,11 @@ Templates use Go's `text/template` syntax with the following extensions:
   secret on the target cluster. See
   [Pull secrets](#pull-secrets-imagepullsecrets) below.
 
+Avoid sprig functions that return something else on every call, like
+`randAlphaNum`, `uuidv4`, `now` or `genCA`. SolAr pushes the same chart digest
+for the same render inputs, and a template using them breaks that: every
+render of the same Release gives a different chart.
+
 ### Available data
 
 The template receives a `RenderingInput` value as the dot context.

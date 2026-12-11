@@ -12,7 +12,13 @@ package v1alpha1
 // The key password is read from the COSIGN_PASSWORD environment variable.
 type SigningConfigApplyConfiguration struct {
 	// KeyPath is the path to the cosign private key mounted into the render job.
+	// The RenderTask controller sets it; it is empty in a RenderTask spec.
 	KeyPath *string `json:"keyPath,omitempty"`
+	// KeyID is the SigningKeyID of the public key this render must sign with.
+	// The Target controller sets it whenever the task has a signing key. The
+	// renderer refuses to push when the mounted private key does not belong to
+	// it, so a task created before a key rotation never signs with the new key.
+	KeyID *string `json:"keyID,omitempty"`
 }
 
 // SigningConfigApplyConfiguration constructs a declarative configuration of the SigningConfig type for use with
@@ -26,5 +32,13 @@ func SigningConfig() *SigningConfigApplyConfiguration {
 // If called multiple times, the KeyPath field is set to the value of the last call.
 func (b *SigningConfigApplyConfiguration) WithKeyPath(value string) *SigningConfigApplyConfiguration {
 	b.KeyPath = &value
+	return b
+}
+
+// WithKeyID sets the KeyID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the KeyID field is set to the value of the last call.
+func (b *SigningConfigApplyConfiguration) WithKeyID(value string) *SigningConfigApplyConfiguration {
+	b.KeyID = &value
 	return b
 }

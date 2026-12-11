@@ -145,7 +145,7 @@ This will:
 1. Wait for Zot and its fixed LoadBalancer address
 2. Transfer the ocm-demo and released solar-agent components to
    `https://172.30.255.200:443/test`, using `test/fixtures/e2e/ocmconfig` for
-   credentials and `SSL_CERT_FILE` for the cluster CA
+   credentials and `CLUSTER_CA` for the cluster CA
 
 Since `make dev-cluster` deploys solar-discovery in scan mode with the discovery
 Zot already registered, you do not apply a `Registry` yourself. A few seconds
@@ -165,7 +165,7 @@ kubectl --context kind-solar-dev -n solar-system get componentversions
 | `OCM`              | `ocm`                                | OCM v2 CLI. For standalone use from the repository root, pass `OCM=./bin/go/ocm2` (provisioned by Make, outside `PATH`). |
 | `OCM_CONFIG`       | `./test/fixtures/e2e/ocmconfig`      | Registry credentials for the discovery LoadBalancer.                                            |
 | `OCM_UPLOADERS`    | `./test/fixtures/ocm-uploaders.yaml` | Loaded alongside credentials to publish pullable images and charts. Keep `oci.uploader` before `localblob.uploader`.     |
-| `SSL_CERT_FILE`    | `$PWD/test/fixtures/ca.crt`          | Cluster CA generated during setup. OCM v2 uses this instead of `rootcerts` config.                                       |
+| `CLUSTER_CA`       | `$PWD/test/fixtures/ca.crt`          | Cluster CA generated during setup, trusted only for transfers into the cluster's registry.                               |
 | `OCM_DEMO_DIR`     | `$PWD/test/fixtures/ocm-demo-ctf`    | Demo CTF location                                                                                                        |
 | `OCM_AGENT_VERSION` | none, required                      | Version of the released solar-agent component. Pinned and exported by the Makefile.                                      |
 | `OCM_AGENT_REPO`   | `ghcr.io/opendefensecloud`           | Where the solar-agent component is read from. Point it at a CTF to try an unreleased version, see below.                 |

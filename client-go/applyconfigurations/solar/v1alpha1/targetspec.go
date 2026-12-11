@@ -26,6 +26,12 @@ type TargetSpecApplyConfiguration struct {
 	Userdata *runtime.RawExtension `json:"userdata,omitempty"`
 	// Signing configures cosign signing of the rendered desired state for this target.
 	Signing *TargetSigningApplyConfiguration `json:"signing,omitempty"`
+	// PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has
+	// referenced this Target for a grace period, so the cluster removes its
+	// releases. When false, removing the last ReleaseBinding leaves the releases
+	// running on the cluster. Defaults to false, so an upgrade does not prune
+	// Targets that have no ReleaseBindings but still run workloads.
+	PruneWhenUnbound *bool `json:"pruneWhenUnbound,omitempty"`
 }
 
 // TargetSpecApplyConfiguration constructs a declarative configuration of the TargetSpec type for use with
@@ -55,5 +61,13 @@ func (b *TargetSpecApplyConfiguration) WithUserdata(value runtime.RawExtension) 
 // If called multiple times, the Signing field is set to the value of the last call.
 func (b *TargetSpecApplyConfiguration) WithSigning(value *TargetSigningApplyConfiguration) *TargetSpecApplyConfiguration {
 	b.Signing = value
+	return b
+}
+
+// WithPruneWhenUnbound sets the PruneWhenUnbound field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PruneWhenUnbound field is set to the value of the last call.
+func (b *TargetSpecApplyConfiguration) WithPruneWhenUnbound(value bool) *TargetSpecApplyConfiguration {
+	b.PruneWhenUnbound = &value
 	return b
 }

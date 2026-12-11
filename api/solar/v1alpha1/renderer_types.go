@@ -4,6 +4,11 @@
 package v1alpha1
 
 import (
+	"crypto"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"fmt"
 	"os"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -49,7 +54,37 @@ type RendererConfig struct {
 // The key password is read from the COSIGN_PASSWORD environment variable.
 type SigningConfig struct {
 	// KeyPath is the path to the cosign private key mounted into the render job.
-	KeyPath string `json:"keyPath"`
+	// The RenderTask controller sets it; it is empty in a RenderTask spec.
+	// +optional
+	KeyPath string `json:"keyPath,omitempty"`
+	// KeyID is the SigningKeyID of the public key this render must sign with.
+	// The Target controller sets it whenever the task has a signing key. The
+	// renderer refuses to push when the mounted private key does not belong to
+	// it, so a task created before a key rotation never signs with the new key.
+	// +optional
+	KeyID string `json:"keyID,omitempty"`
+}
+
+// GetKeyID returns KeyID, or "" for a nil config, which signs nothing.
+func (c *SigningConfig) GetKeyID() string {
+	if c == nil {
+		return ""
+	}
+
+	return c.KeyID
+}
+
+// SigningKeyID identifies a signing key by the hex SHA-256 of its public key. It
+// is public, so it can appear in chart tags and object names, and the
+// controller computes it from cosign.pub without decrypting the private key.
+func SigningKeyID(pub crypto.PublicKey) (string, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return "", fmt.Errorf("failed to encode public key: %w", err)
+	}
+	sum := sha256.Sum256(der)
+
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // ReleaseConfig defines the render config for a release.

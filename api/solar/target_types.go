@@ -25,14 +25,22 @@ type TargetSpec struct {
 	// Signing configures cosign signing of the rendered desired state for this target.
 	// +optional
 	Signing *TargetSigning `json:"signing,omitempty"`
+	// PruneWhenUnbound publishes an empty bootstrap once no ReleaseBinding has
+	// referenced this Target for a grace period, so the cluster removes its
+	// releases. When false, removing the last ReleaseBinding leaves the releases
+	// running on the cluster. Defaults to false, so an upgrade does not prune
+	// Targets that have no ReleaseBindings but still run workloads.
+	// +optional
+	PruneWhenUnbound bool `json:"pruneWhenUnbound,omitempty"`
 }
 
 // TargetSigning references the key used to sign rendered desired state and
 // the public keys Flux verifies it with. Both fields are required.
 type TargetSigning struct {
 	// SolarPrivateKeySecretRef references a Secret on the SolAr cluster, in the
-	// Target's namespace, holding the cosign private key in "cosign.key" and its
-	// password in "cosign.password". The render Jobs sign with it.
+	// Target's namespace, holding the cosign private key in "cosign.key", its
+	// password in "cosign.password" and the public key in "cosign.pub". The
+	// render Jobs sign with it. SolAr identifies the key by its public half.
 	SolarPrivateKeySecretRef corev1.LocalObjectReference `json:"solarPrivateKeySecretRef"`
 	// TargetPublicKeySecretName names a Secret on the target cluster holding one
 	// or more cosign public keys ("*.pub") that Flux verifies the release charts

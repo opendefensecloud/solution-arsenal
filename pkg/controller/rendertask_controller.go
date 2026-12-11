@@ -661,10 +661,12 @@ func hasDockerConfigJSON(secret *corev1.Secret) bool {
 
 func (r *RenderTaskReconciler) createConfigSecret(ctx context.Context, res *solarv1alpha1.RenderTask, jobNS string) (*corev1.Secret, error) {
 	// Copy so the injected Signing never leaks back into the RenderTask spec,
-	// which the Target controller compares for drift.
+	// which the Target controller compares for drift. Signing is only set with
+	// the key ref, which only the controller-manager may set.
 	cfg := res.Spec.RendererConfig
+	cfg.Signing = nil
 	if res.Spec.SigningKeySecretRef != nil {
-		cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: signingKeyMountPath}
+		cfg.Signing = &solarv1alpha1.SigningConfig{KeyPath: signingKeyMountPath, KeyID: res.Spec.Signing.GetKeyID()}
 	}
 
 	cfgJson, err := json.Marshal(cfg)

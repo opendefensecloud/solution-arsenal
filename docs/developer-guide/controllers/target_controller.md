@@ -79,25 +79,51 @@ stateDiagram-v2
 | `RegistryResolved`   | `False` | `MissingSolarSecretRef`      | Registry exists but lacks push credentials                          |
 | `SigningKeyResolved` | `True`  | `Resolved`                   | Secret from `spec.signing.solarPrivateKeySecretRef` holds a cosign key |
 | `SigningKeyResolved` | `False` | `NotFound`                   | Signing key Secret not found                                        |
-| `SigningKeyResolved` | `False` | `InvalidSigningKey`          | `cosign.key` is missing or not a cosign key PEM |
+| `SigningKeyResolved` | `False` | `InvalidSigningKey`          | `cosign.key` is missing or not a cosign key PEM, or `cosign.pub` is missing or not a PEM public key |
 | `ReleasesResolved`   | `True`  | `NoConflicts`                | All bound releases accepted; no deduplication or anti-affinity needed |
 | `ReleasesResolved`   | `True`  | `Resolved`                   | Some releases were filtered; message lists filtered bindings         |
 | `ReleasesResolved`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target                            |
+| `ReleasesResolved`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, nothing to resolve |
 | `ReleasesRendered`   | `True`  | `AllRendered`                | All release RenderTasks completed successfully                       |
+| `ReleasesRendered`   | `True`  | `NoReleaseBindings`          | `pruneWhenUnbound` Target without ReleaseBindings, empty bootstrap rendered |
 | `ReleasesRendered`   | `False` | `NoReleaseBindings`          | No ReleaseBindings found for this Target; the UI shows it as Idle   |
+| `ReleasesRendered`   | `False` | `BindingsNotGranted`         | `pruneWhenUnbound` Target: bindings name it but none is visible, no empty bootstrap |
 | `ReleasesRendered`   | `False` | `AllReleaseBindingsFiltered` | All ReleaseBindings were filtered by the resolver                   |
 | `ReleasesRendered`   | `False` | `Pending`                    | Waiting for release RenderTasks to complete                         |
 | `ReleasesRendered`   | `False` | `MissingDependencies`        | One or more Releases or ComponentVersions not found                 |
 | `ReleasesRendered`   | `False` | `ReleaseFailed`              | At least one release RenderTask failed                              |
 | `BootstrapReady`     | `True`  | `Ready`                      | Bootstrap RenderTask succeeded; `ChartURL` populated                |
 | `BootstrapReady`     | `False` | `Failed`                     | Bootstrap RenderTask failed                                         |
+| `BootstrapReady`     | `False` | `Pending`                    | Bootstrap RenderTask for the current `bootstrapVersion` is running  |
+
+Without `pruneWhenUnbound`, a reconcile that finds no ReleaseBindings deletes the bootstrap RenderTask, removes `BootstrapReady` and
+increments `bootstrapVersion`, so a later bind never reuses the deleted chart tag. A reconcile that
+stops earlier, e.g. on an unresolved Registry, does none of that.
 
 When ReleaseBindings in other namespaces point at the Target but no ReferenceGrant in its namespace authorizes them, the
 `ReleasesResolved` message (every reason) and the `ReleasesRendered`/`NoReleaseBindings` message end with
 `ReleaseBindings not granted by a ReferenceGrant: <n> from namespace <ns>`, one entry per namespace. The bindings
 themselves report `Granted=False` (see the [ReleaseBinding controller](./releasebinding_controller.md)).
 
-`SigningKeyResolved` is only set on a Target with `spec.signing`. A False `SigningKeyResolved` stops reconciliation like the registry conditions do: no RenderTask is created, and cleanup of removed bindings waits until the key is fixed. The controller does not decrypt the key. A wrong `cosign.password` shows as `ReleasesRendered` `ReleaseFailed`, with the reason in the render Job's log. Fixing the password re-renders under a new RenderTask.
+`SigningKeyResolved` is only set on a Target with `spec.signing`. A False `SigningKeyResolved` stops reconciliation like the registry conditions do: no RenderTask is created, and cleanup of removed bindings waits until the key is fixed. The controller does not decrypt the key. The key Secret also needs the public key in `cosign.pub`, from which the controller computes the key ID. A wrong `cosign.password`, or a `cosign.pub` that does not belong to `cosign.key`, shows as `ReleasesRendered` `ReleaseFailed`, with the reason in the render Job's log. Changing the Secret renders the failed tasks again (see [RenderTask controller](./rendertask_controller.md#signing-key-signingkeysecretref)).
+
+Every RenderTask of a signed Target carries `spec.signing.keyID`, the ID of the public key it was created for. The renderer refuses to push when the key it mounted is a different one (see the [RenderTask controller](./rendertask_controller.md#signing-key-signingkeysecretref)). Rotating the key gives new tags and task names, and the stale tasks are cleaned up after the new bootstrap succeeds. A stale task whose pod starts after the rotation fails without pushing, which does not affect the Target's conditions, because they only follow tasks named for the current key. See [Signing rendered charts](../operator-manual/signing.md) for the operator's side of a rotation.
+
+## Removing the last ReleaseBinding
+
+By default the controller deletes the Target's RenderTasks and RenderBindings once no ReleaseBinding is left. GC
+then removes the charts from the registry, but no new bootstrap is published, so Flux keeps the releases running
+on the cluster. Before deleting the bootstrap RenderTask, the controller moves `status.bootstrapVersion` to the
+next version. A later bind renders that new version instead of pushing other content under a tag that was
+already published.
+
+With `spec.pruneWhenUnbound: true` the controller publishes an empty bootstrap instead, and Flux removes the
+releases. Zero bindings can be a moment in a delete and recreate, e.g. a Profile re-apply, so it waits until
+the Target stayed unbound for a grace period (2 minutes) and then confirms with an uncached list that no
+ReleaseBinding names the Target. A binding that names the Target without being visible to it, e.g. for lack
+of a ReferenceGrant, blocks the empty bootstrap with `BindingsNotGranted`. The grace period is tracked in memory,
+a controller restart starts it again. The field is off by default, so an upgrade does not prune Targets that
+have no ReleaseBindings but still run workloads.
 
 On a signed Target, `spec.signing.targetPublicKeySecretName` is part of the bootstrap input. The bootstrap chart renders `spec.verify` with that Secret on every per-release OCIRepository, so Flux verifies the signed release charts.
 
@@ -146,7 +172,7 @@ The Registry a Target references cannot be deleted while the Target exists. The 
 
 ## Bootstrap Versioning
 
-The bootstrap chart version is incremented whenever the bootstrap input changes: the set of bound releases or their resolved content, `spec.userdata`, or `spec.signing.targetPublicKeySecretName`. This ensures a new chart is pushed whenever the desired state changes. Stale RenderTasks from prior versions are cleaned up after the current bootstrap succeeds.
+The bootstrap chart version is incremented whenever the bootstrap input changes: the set of bound releases or their resolved content, `spec.userdata`, or `spec.signing.targetPublicKeySecretName`. It is also incremented when the signing key changes, compared through the bootstrap RenderTask's `spec.signing.keyID`, and when the bootstrap failed and the key data in the Secret has changed since. This ensures a new chart is pushed whenever the desired state changes. Stale RenderTasks from prior versions are cleaned up after the current bootstrap succeeds.
 
 ## Pull Secret Resolution
 
@@ -175,7 +201,7 @@ The Helm chart exposes this as `controller.args.registryBindingStrict`.
 A Release annotated `solar.opendefense.cloud/target-credential: "true"` receives the Target's agent credential (see the [AgentCredential controller](./agentcredential_controller.md)). This is active only when `--agent-apiserver-url` is set.
 
 - Once per reconcile the controller looks up the Target's current credential Secret with `currentAgentCredential`: the newest Secret labelled for the Target that already holds a token. It is nil if the Target is revoked or no token exists yet. A lookup error fails the reconcile, so the existing RenderTasks stay in place instead of rendering the agent without its token.
-- For an annotated Release, the release RenderTask then carries `spec.targetCredentialSecretRef` (that Secret), `releaseConfig.agentCredential` (API server URL, CA, Target name and namespace), and a chart tag with the suffix `-<connectionTag>-<credentialTag>`, so it reads `v0.0.<generation>-<pullhash>[-<keyTag>]-<connectionTag>-<credentialTag>`, where `keyTag` is only present for a signed Target. `connectionTag` hashes the API server URL and CA.
+- For an annotated Release, the release RenderTask then carries `spec.targetCredentialSecretRef` (that Secret), `releaseConfig.agentCredential` (API server URL, CA, Target name and namespace), and a chart tag with the suffix `-<connectionTag>-<credentialTag>`, so it reads `v0.0.<generation>-<pullhash>[-<keyTag>]-<connectionTag>-<credentialTag>`, where `keyTag`, the first 16 hex chars of the signing key ID, is only present for a signed Target. `connectionTag` hashes the API server URL and CA.
 - The suffix is needed because the chart repository is shared by all Targets in a namespace: each Target's credential needs its own tag, and a rotated credential or a changed API server URL or CA must not hit the renderer's "already pushed" shortcut. `credentialTag` stays last because the AgentCredential controller matches on it.
 - Releases without the annotation keep their exact tags and specs, unless the Target has a signing key. Then every release RenderTask gets the `-<keyTag>` suffix.
 - The controller watches `Secret`s carrying the agent-credential label, so a minted or rotated credential triggers a new render.

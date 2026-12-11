@@ -20,6 +20,8 @@ import (
 	"github.com/sigstore/cosign/v3/pkg/oci/static"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/sigstore/sigstore/pkg/signature/payload"
+
+	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
 
 // errUnresolved reports that opts.Reference does not resolve in the registry.
@@ -56,12 +58,35 @@ func loadSigningKey(keyPath string, password []byte) (signature.SignerVerifier, 
 }
 
 // CheckSigningKey reports whether the key at keyPath can be loaded with
-// password. It lets a render job reject an unusable key before it pushes
-// anything that would then stay unsigned.
-func CheckSigningKey(keyPath string, password []byte) error {
-	_, err := loadSigningKey(keyPath, password)
+// password and is the key with keyID, see v1alpha1.SigningKeyID. It lets a
+// render job reject an unusable key before it pushes anything that would then
+// stay unsigned, and a key other than the one its task was created for: the
+// job reads the key Secret when its pod starts, so a task created before a key
+// rotation, or a retry of it, can see the new key.
+func CheckSigningKey(keyPath string, password []byte, keyID string) error {
+	if keyID == "" {
+		return fmt.Errorf("signing key ID is required")
+	}
 
-	return err
+	key, err := loadSigningKey(keyPath, password)
+	if err != nil {
+		return err
+	}
+
+	pub, err := key.PublicKey()
+	if err != nil {
+		return fmt.Errorf("failed to derive public key: %w", err)
+	}
+
+	got, err := solarv1alpha1.SigningKeyID(pub)
+	if err != nil {
+		return err
+	}
+	if got != keyID {
+		return fmt.Errorf("signing key %s is not the key %s this task was created for", got, keyID)
+	}
+
+	return nil
 }
 
 // resolveSigningTarget validates opts, loads the keypair and resolves the
