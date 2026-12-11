@@ -17,7 +17,9 @@ import {
   targetHealthLabel,
   targetHealthColor,
   renderTaskPhase,
+  getCondition,
 } from '@/lib/utils'
+import type { ReleaseBinding } from '@/api/types'
 
 import { GitBranch } from 'lucide-react'
 import { LoadingState } from '@/components/ui/loading-state'
@@ -63,15 +65,16 @@ export function PipelinePage() {
   const allBindings = useMemo(() => bindingsQ.data?.items ?? [], [bindingsQ.data])
   const allRenderTasks = useMemo(() => renderTasksQ.data?.items ?? [], [renderTasksQ.data])
 
-  const bindingSet = useMemo(() => {
-    const set = new Set<string>()
+  const bindingByCell = useMemo(() => {
+    const map = new Map<string, ReleaseBinding>()
     for (const b of allBindings) {
       const targetNs = b.spec.targetRef.namespace || b.metadata.namespace
-      set.add(
-        `${b.metadata.namespace}/${b.spec.releaseRef.name}/${targetNs}/${b.spec.targetRef.name}`
-      )
+      const key = `${b.metadata.namespace}/${b.spec.releaseRef.name}/${targetNs}/${b.spec.targetRef.name}`
+      const prev = map.get(key)
+      if (!prev || getCondition(prev.status?.conditions, 'Deployed')?.reason === 'Filtered')
+        map.set(key, b)
     }
-    return set
+    return map
   }, [allBindings])
 
   function relNsAndNameFromRepo(repo: string | undefined): { ns: string; name: string } | null {
@@ -139,9 +142,9 @@ export function PipelinePage() {
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <StatusDot color="success" label="Bound" />
-          <StatusDot color="warning" label="Rendering" />
+          <StatusDot color="warning" label="Rendering / Unresolved" />
           <StatusDot color="danger" label="Failed" />
-          <StatusDot color="muted" label="Pending / Unbound" />
+          <StatusDot color="muted" label="Pending / Skipped / Unbound" />
         </div>
       </div>
 
@@ -221,18 +224,29 @@ export function PipelinePage() {
                     </td>
                     {allTargets.map((target) => {
                       const key = `${release.metadata.namespace}/${release.metadata.name}/${target.metadata.namespace}/${target.metadata.name}`
-                      const bound = bindingSet.has(key)
+                      const binding = bindingByCell.get(key)
                       const cellPhase =
                         phaseByCell.get(
                           `${target.metadata.namespace}/${target.metadata.name}/${release.metadata.namespace}/${release.metadata.name}`
                         ) ?? renderTaskPhase(undefined)
+                      // The resolver drops filtered and unresolved bindings before
+                      // rendering, so they never get a RenderTask to take a phase from.
+                      const deployed = getCondition(binding?.status?.conditions, 'Deployed')
                       return (
                         <td
                           key={`${target.metadata.namespace}/${target.metadata.name}`}
                           className="border-r border-border px-3 py-3 last:border-r-0"
                         >
                           <div className="flex items-center justify-center">
-                            {bound ? (
+                            {deployed?.reason === 'Filtered' ? (
+                              <span title={deployed.message}>
+                                <StatusDot color="muted" label="Skipped" />
+                              </span>
+                            ) : deployed?.reason === 'Unresolved' ? (
+                              <span title={deployed.message}>
+                                <StatusDot color="warning" label="Unresolved" />
+                              </span>
+                            ) : binding ? (
                               <StatusDot
                                 color={phaseColor(cellPhase)}
                                 label={phaseLabel(cellPhase)}
