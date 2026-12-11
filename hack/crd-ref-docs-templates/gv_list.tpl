@@ -3,7 +3,7 @@
 
 ---
 title: API Reference
-weight: 6
+weight: 60
 ---
 
 ## Packages
