@@ -154,6 +154,11 @@ For this the initial flux resources can be created:
 - `OCIRepository` pointing to the bootstrap Helm chart
 - `HelmRelease` rolling out the bootstrap Helm chart
 
+> [!NOTE] Signed charts
+> This walk-through renders unsigned charts. To have SolAr sign them and Flux
+> verify them, including this bootstrap chart, see [Signing rendered
+> charts](../../operator-manual/signing.md).
+
 ```yaml
 # regcred.yaml
 apiVersion: v1
