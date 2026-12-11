@@ -88,10 +88,13 @@ ones:
    earlier: render Jobs of the old key still mount it until the new bootstrap
    is ready.
 
-Removing the old public key does not make Flux verify charts it already
-accepted again. It checks a chart when its revision changes, so a chart the
-target cluster still ran from the old key keeps running until it is replaced.
-That is why step 3 waits for the new revisions.
+Step 3 matters because of how Flux reacts to step 4. Flux 2.10 and later verify
+the current chart again whenever the key Secret changes. A source still on a
+chart of the old key then fails with `VerificationError`. It keeps its last
+artifact, so the workload keeps running, but Flux pulls no update for it until
+it verifies again. Earlier Flux versions only verify a chart when its revision
+or the OCIRepository's spec changes. They would let a chart of the old key keep
+running unnoticed.
 
 Switching back to the old key before step 3 is done is safe: renders of the
 old key that failed during the rotation run again, because the key Secret
