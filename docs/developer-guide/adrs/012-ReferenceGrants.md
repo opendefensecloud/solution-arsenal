@@ -1,9 +1,9 @@
 ---
+title: Cross-Namespace References via ReferenceGrants
+weight: 140
 status: accepted
 date: 2026-05-19
 ---
-
-# Cross-Namespace References via ReferenceGrants
 
 ## Context and Problem Statement
 

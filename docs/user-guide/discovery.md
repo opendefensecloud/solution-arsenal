@@ -1,4 +1,7 @@
-# SolAr Discovery
+---
+title: SolAr Discovery
+weight: 20
+---
 
 SolAr Discovery is a standalone tool that scans OCI registries for
 [Open Component Model (OCM)](https://ocm.software) packages and populates the

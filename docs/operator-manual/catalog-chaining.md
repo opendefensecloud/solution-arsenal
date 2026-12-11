@@ -1,4 +1,6 @@
-# Catalog Chaining
+---
+title: Catalog Chaining
+---
 
 > **⚠️ Disclaimer**
 >

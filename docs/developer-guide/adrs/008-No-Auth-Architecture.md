@@ -1,9 +1,9 @@
 ---
+title: SolAr Does Not Handle OCI Registry Authentication
+weight: 90
 status: accepted
 date: 2026-04-09
 ---
-
-# SolAr Does Not Handle OCI Registry Authentication
 
 ![No Auth Architecture](./img/008-noauth.png)
 

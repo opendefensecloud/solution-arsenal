@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
@@ -134,6 +135,23 @@ func (s *stubDigestResolver) reset() {
 	s.refs = nil
 }
 
+// digestlessReads returns every RenderArtifact without status.digest, like a
+// cache that has not seen the digest patch yet.
+type digestlessReads struct {
+	client.Client
+}
+
+func (c digestlessReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if a, ok := obj.(*solarv1alpha1.RenderArtifact); ok {
+		a.Status.Digest = ""
+	}
+
+	return nil
+}
+
 var _ = Describe("RenderArtifactController", Ordered, func() {
 	// Helper: build a minimal RenderArtifact in the current test namespace.
 	newArtifact := func(name string) *solarv1alpha1.RenderArtifact {
@@ -232,6 +250,31 @@ var _ = Describe("RenderArtifactController", Ordered, func() {
 			Consistently(func() int {
 				return fakeDigestResolver.callsFor(ref)
 			}, consistentlyDuration).Should(Equal(1))
+		})
+
+		It("does not read the digest again when the cache has not seen it yet", func() {
+			art := newArtifact("art-digest-stale")
+			art.Spec.Repository = "ns/digest-stale"
+			Expect(k8sClient.Create(ctx, newBinding("binding-digest-stale", "art-digest-stale"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, art)).To(Succeed())
+
+			// Wait for the cache, so the reconcile below misses nothing but what
+			// digestlessReads hides.
+			Eventually(func(g Gomega) {
+				a := &solarv1alpha1.RenderArtifact{}
+				g.Expect(renderArtifactReconciler.Get(ctx, client.ObjectKeyFromObject(art), a)).To(Succeed())
+				g.Expect(a.Status.Digest).To(Equal(stubChartDigest))
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A reconcile whose cache lags behind the digest patch.
+			resolver := &stubDigestResolver{}
+			r := *renderArtifactReconciler
+			r.Client = digestlessReads{renderArtifactReconciler.Client}
+			r.ResolveDigest = resolver.ResolveDigest
+
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(art)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolver.callsFor("registry.example.com/ns/digest-stale:v1.0.0")).To(Equal(0))
 		})
 
 		It("retries a failed digest read and still garbage-collects", func() {

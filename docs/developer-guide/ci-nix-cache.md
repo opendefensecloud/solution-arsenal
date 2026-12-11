@@ -1,4 +1,7 @@
-# CI Nix binary cache (Cachix)
+---
+title: CI Nix binary cache (Cachix)
+weight: 80
+---
 
 GitHub Actions workflows in `opendefensecloud/solution-arsenal` run
 inside the project's nix dev shell (see issue #649). To keep cold-start

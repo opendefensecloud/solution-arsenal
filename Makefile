@@ -90,7 +90,6 @@ RENDERER_IMG  ?= $(REGISTRY)/solar-renderer:$(TAG)
 DISCOVERY_IMG ?= $(REGISTRY)/solar-discovery:$(TAG)
 UI_IMG        ?= $(REGISTRY)/solar-ui:$(TAG)
 AGENT_IMG     ?= $(REGISTRY)/solar-agent:$(TAG)
-DOCS_IMG      ?= solar-docs:latest
 
 TIMESTAMP := $(shell date '+%Y%m%d%H%M%S')
 DEV_TAG ?= dev.$(TIMESTAMP)
@@ -484,13 +483,13 @@ endif
 
 ##@ Docs
 
-.PHONY: docs-docker-build
-docs-docker-build:
-	@$(DOCKER) build -t ${DOCS_IMG} -f mkdocs.Dockerfile .
-
 .PHONY: docs
-docs: docs-docker-build ## Serve the documentation using Docker.
-	@$(DOCKER) run --rm -it -p 8000:8000 -v ${PWD}:/docs ${DOCS_IMG}
+docs: ## Serve the documentation with live reload on http://localhost:1313/.
+	hugo server --source site
+
+.PHONY: docs-build
+docs-build: ## Build the documentation site with all versions into site/public.
+	bash hack/build-docs.sh
 
 .PHONY: docs-crd-ref
 docs-crd-ref: $(CRD_REF_DOCS) ## Generate CRD reference documentation.

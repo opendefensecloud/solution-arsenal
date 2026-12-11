@@ -4,7 +4,7 @@
 
 # -- Global settings that can be shared with subcharts
 global:
-  # -- Global image pull secrets
+  # -- Global image pull secrets, merged with each component's own `imagePullSecrets`.
   imagePullSecrets: []
   # -- Global storage class for persistent volumes
   storageClass: ""
@@ -611,22 +611,22 @@ certManager:
     create: true
     # -- Issuer kind (Issuer or ClusterIssuer)
     kind: Issuer
-    # -- Issuer name (auto-generated if empty)
+    # -- Issuer name. Required with `create=false`; with `create=true` it defaults to `<fullname>-selfsigned-issuer`.
     name: ""
 
-    # -- Use self-signed issuer
+    # -- Use self-signed issuer. Set it to `false` to enable the CA or ACME issuer; only one issuer type may be enabled.
     selfSigned: true
 
     # CA issuer configuration
     ca:
-      # -- Enable CA issuer
+      # -- Enable CA issuer (needs `selfSigned=false` and `secretName`)
       enabled: false
       # -- CA secret name
       secretName: ""
 
     # ACME/Let's Encrypt configuration
     acme:
-      # -- Enable ACME issuer
+      # -- Enable ACME issuer (needs `selfSigned=false`, `server` and `privateKeySecretRef`)
       enabled: false
       # -- ACME server URL
       server: ""

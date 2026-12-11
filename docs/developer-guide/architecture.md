@@ -1,4 +1,7 @@
-# Architecture
+---
+title: Architecture
+weight: 30
+---
 
 SolAr is implemented as a Kubernetes Extension API Server integrated with the Kubernetes API Aggregation Layer. This architectural approach provides several advantages over Custom Resource Definitions (CRDs), including dedicated storage isolation, custom API implementation flexibility, and reduced risk to the hosting cluster's control plane.
 
@@ -143,20 +146,20 @@ graph TB
 - **Profile** — matches Targets by label selector and automatically creates ReleaseBindings for a given Release.
 - **RenderTask** — internal resource created by the Target controller to drive chart rendering jobs.
 - **RenderArtifact** — internal resource tracking one chart that a RenderTask pushed to a render registry. Deleted, along with its OCI tag, once nothing references it.
-- **RenderBinding** — internal resource recording that a Target still needs a RenderArtifact. Acts as the reference count that keeps a shared OCI tag alive; see the [RenderArtifact controller](./renderartifact_controller.md).
+- **RenderBinding** — internal resource recording that a Target still needs a RenderArtifact. Acts as the reference count that keeps a shared OCI tag alive; see the [RenderArtifact controller](./controllers/renderartifact_controller.md).
 
 ## Controllers
 
 - [Rendering pipeline](./rendering-pipeline.md) — how Targets, Releases, and RenderTasks produce deployable Helm charts
-- [ComponentVersion controller](./componentversion_controller.md) — self-finalizer on ComponentVersions so their deletion is observable
-- [Release controller](./release_controller.md) — validates Release → ComponentVersion references
-- [ReleaseBinding controller](./releasebinding_controller.md) — `Granted` condition of cross-namespace bindings
-- [Profile controller](./profile_controller.md) — automates ReleaseBinding creation via label selectors
-- [Target controller](./target_controller.md) — orchestrates the rendering pipeline per target cluster
-- [RegistryBinding controller](./registrybinding_controller.md) — finalizer of RegistryBindings
+- [ComponentVersion controller](./controllers/componentversion_controller.md) — self-finalizer on ComponentVersions so their deletion is observable
+- [Release controller](./controllers/release_controller.md) — validates Release → ComponentVersion references
+- [ReleaseBinding controller](./controllers/releasebinding_controller.md) — `Granted` condition of cross-namespace bindings
+- [Profile controller](./controllers/profile_controller.md) — automates ReleaseBinding creation via label selectors
+- [Target controller](./controllers/target_controller.md) — orchestrates the rendering pipeline per target cluster
+- [RegistryBinding controller](./controllers/registrybinding_controller.md) — finalizer of RegistryBindings
 - [Deletion protection](./deletion-protection.md) — keeps referenced ComponentVersions, Releases and Registries from being deleted
-- [RenderTask controller](./rendertask_controller.md) — lifecycle of individual RenderTask resources
-- [RenderArtifact controller](./renderartifact_controller.md) — reference counting and OCI tag cleanup for pushed charts
+- [RenderTask controller](./controllers/rendertask_controller.md) — lifecycle of individual RenderTask resources
+- [RenderArtifact controller](./controllers/renderartifact_controller.md) — reference counting and OCI tag cleanup for pushed charts
 
 ## Discovery
 

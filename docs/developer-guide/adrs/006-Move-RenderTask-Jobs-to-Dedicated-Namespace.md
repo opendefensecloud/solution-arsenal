@@ -1,9 +1,9 @@
 ---
+title: Move RenderTask Jobs to dedicated Namespace
+weight: 70
 status: accepted
 date: 2026-03-20
 ---
-
-# Move RenderTask Jobs to dedicated Namespace
 
 ## Context and Problem Statement
 

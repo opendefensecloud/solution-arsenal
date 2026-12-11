@@ -1,7 +1,10 @@
 {{- define "gvList" -}}
 {{- $groupVersions := . -}}
 
-# API Reference
+---
+title: API Reference
+weight: 60
+---
 
 ## Packages
 {{- range $groupVersions }}

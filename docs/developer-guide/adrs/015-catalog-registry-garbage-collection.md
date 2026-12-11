@@ -1,9 +1,9 @@
 ---
+title: Garbage Collection for the Solar Catalog and Registry
+weight: 170
 status: accepted
 date: 2026-08-18
 ---
-
-# Garbage Collection for the Solar Catalog and Registry
 
 > **Decision at a glance.** Solar reverses today's default: **catalog deletion is
 > intent-driven, not registry-driven.** The registry may *lead creation* — a new
