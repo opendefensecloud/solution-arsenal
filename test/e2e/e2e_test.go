@@ -25,6 +25,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/sigstore/cosign/v3/pkg/cosign"
 	"k8s.io/apimachinery/pkg/runtime"
+	"oras.land/oras-go/v2"
 	orascontent "oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 	"sigs.k8s.io/yaml"
@@ -39,6 +40,11 @@ import (
 
 // namespace where the project is deployed in
 const controllerNamespace = "solar-system"
+
+// orphanBootstrapVersion is the version of a tag the e2e leaves in a bootstrap
+// repository before the Target exists, as SolAr's lost etcd or an unfinished
+// cleanup would. The Target must continue above it.
+const orphanBootstrapVersion = 7
 
 const (
 	keyPass = "e2e-signing-password"
@@ -297,6 +303,10 @@ var _ = Describe("solar", Ordered, func() {
 	// ------------------------------- E2E Test -------------------------------------
 
 	Context("SolAr E2E", func() {
+		// The bootstrap version of cluster-1, carried from the spec that renders it
+		// to the specs that expect the next version and let Flux pull it.
+		var cluster1Bootstrap int64
+
 		It("should start api extension server and controller-manager successfully", func() {
 			By("validating that the controller-manager pod is running as expected")
 			Expect(controllerPodName).To(ContainSubstring("controller-manager"))
@@ -660,6 +670,19 @@ var _ = Describe("solar", Ordered, func() {
 				g.Expect(output).To(ContainSubstring("cluster-1-discovery-registry"))
 			}).Should(Succeed())
 
+			// A tag nobody in this SolAr knows about, as an earlier Target of the same
+			// name or a lost etcd leaves it behind. Targets pull the highest tag, so
+			// the first bootstrap has to come out above it (#908).
+			By("leaving an orphaned tag in the bootstrap repository")
+			zotDeploy := newZotClient(zotDeployHost)
+			ctx := GinkgoT().Context()
+			bootstrapRepo, err := zotDeploy.Repository(ctx, fmt.Sprintf("%s/bootstrap-cluster-1", testns))
+			Expect(err).NotTo(HaveOccurred())
+			orphan, err := oras.PackManifest(ctx, bootstrapRepo, oras.PackManifestVersion1_1,
+				"application/vnd.opendefense.solar.e2e.orphan", oras.PackManifestOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bootstrapRepo.Tag(ctx, orphan, bootstrapTag(orphanBootstrapVersion))).To(Succeed())
+
 			By("creating target")
 			applyResource(testns, filepath.Join(dir, "test", "fixtures", "e2e", "target.yaml"))
 
@@ -685,17 +708,11 @@ var _ = Describe("solar", Ordered, func() {
 				g.Expect(output).To(ContainSubstring("render-rel-"))
 			}).Should(Succeed())
 
-			By("verifying the rendered bootstrap Helm chart exists in the OCI registry")
-
-			zotDeploy := newZotClient(zotDeployHost)
-
-			ctx := GinkgoT().Context()
+			By("verifying the rendered bootstrap Helm chart exists in the OCI registry, above the orphaned tag")
+			cluster1Bootstrap = bootstrapVersion(testns, "cluster-1", orphanBootstrapVersion)
+			Expect(cluster1Bootstrap).To(Equal(int64(orphanBootstrapVersion+1)), "the next version above the orphaned tag")
 			Eventually(func() error {
-				repo, err := zotDeploy.Repository(ctx, fmt.Sprintf("%s/bootstrap-cluster-1", testns))
-				if err != nil {
-					return err
-				}
-				_, _, err = repo.FetchReference(ctx, "v0.0.0")
+				_, _, err := bootstrapRepo.FetchReference(ctx, bootstrapTag(cluster1Bootstrap))
 
 				return err
 			}).Should(Succeed())
@@ -719,7 +736,8 @@ var _ = Describe("solar", Ordered, func() {
 					"expected a ReleaseBinding for cluster-1 referencing profile-ocm-demo-release")
 			}).Should(Succeed())
 
-			By("verifying the renderer pushed the updated bootstrap chart (v0.0.1) to zot-deploy")
+			By("verifying the renderer pushed the updated bootstrap chart, at a higher version, to zot-deploy")
+			cluster1Bootstrap = bootstrapVersion(testns, "cluster-1", cluster1Bootstrap)
 			zotProfileDeploy := newZotClient(zotDeployHost)
 			profileCtx := GinkgoT().Context()
 			Eventually(func() error {
@@ -727,7 +745,7 @@ var _ = Describe("solar", Ordered, func() {
 				if err != nil {
 					return err
 				}
-				_, _, err = repo.FetchReference(profileCtx, "v0.0.1")
+				_, _, err = repo.FetchReference(profileCtx, bootstrapTag(cluster1Bootstrap))
 
 				return err
 			}).Should(Succeed())
@@ -864,6 +882,7 @@ var _ = Describe("solar", Ordered, func() {
 
 			By("verifying the bootstrap chart is pushed to the shared OCI registry")
 
+			crossRegBootstrap := bootstrapVersion(testns, "cluster-cross-reg", 0)
 			zotDeploy := newZotClient(zotDeployHost)
 			ctx := GinkgoT().Context()
 			Eventually(func() error {
@@ -871,7 +890,7 @@ var _ = Describe("solar", Ordered, func() {
 				if err != nil {
 					return err
 				}
-				_, _, err = repo.FetchReference(ctx, "v0.0.0")
+				_, _, err = repo.FetchReference(ctx, bootstrapTag(crossRegBootstrap))
 
 				return err
 			}).Should(Succeed())
@@ -898,8 +917,8 @@ var _ = Describe("solar", Ordered, func() {
 			}).Should(BeTrue())
 
 			By("waiting for the OCI repository to pick up the latest bootstrap chart version")
-			// The profile test already waited for v0.0.1 to be pushed by the renderer.
-			// Force FluxCD to reconcile so it picks up v0.0.1 instead of v0.0.0.
+			// The profile test already waited for the second bootstrap to be pushed.
+			// Force FluxCD to reconcile so it picks that up instead of the first one.
 			Eventually(func(g Gomega) {
 				cmd := exec.Command(kubectlBinary, "annotate", "ocirepository", "solar-bootstrap",
 					"-n", testns, "reconcile.fluxcd.io/requestedAt="+time.Now().Format(time.RFC3339Nano),
@@ -911,7 +930,8 @@ var _ = Describe("solar", Ordered, func() {
 					"-n", testns, "-o", "jsonpath={.status.artifact.revision}")
 				out, err := run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring("v0.0.1"), "OCI repository has not picked up v0.0.1 yet: %s", out)
+				g.Expect(out).To(ContainSubstring(bootstrapTag(cluster1Bootstrap)),
+					"OCI repository has not picked up %s yet: %s", bootstrapTag(cluster1Bootstrap), out)
 			}).Should(Succeed())
 
 			Eventually(func() bool {
