@@ -1,9 +1,9 @@
 ---
+title: Component Dependencies
+weight: 130
 status: rejected
 date: 2026-05-11
 ---
-
-# Component Dependencies 
 
 ## Status Update (2026-06-02)
 

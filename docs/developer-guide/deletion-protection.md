@@ -1,4 +1,7 @@
-# Deletion Protection
+---
+title: Deletion Protection
+weight: 130
+---
 
 A ComponentVersion, Release or Registry cannot be deleted while another object
 references it. The delete is accepted, and the object stays in `Terminating` until its

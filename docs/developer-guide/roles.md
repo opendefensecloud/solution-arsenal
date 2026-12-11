@@ -1,4 +1,7 @@
-# Roles
+---
+title: Roles
+weight: 110
+---
 
 The roles serve as a blueprint for the intended usage scenario of Solar. These definitions are not rigid constraints; users can adapt, combine, or customize permissions in the boundaries set by Solar.
 
@@ -73,24 +76,16 @@ Below are the ClusterRole, RoleBinding, and ReferenceGrant manifests that establ
 
 ### App Catalog Maintainer
 
-```yaml
---8<-- "docs/developer-guide/manifests/app-catalog-maintainer.yaml"
-```
+{{% include-file "manifests/app-catalog-maintainer.yaml" "yaml" %}}
 
 ### K8s Cluster Provider
 
-```yaml
---8<-- "docs/developer-guide/manifests/k8s-cluster-provider.yaml"
-```
+{{% include-file "manifests/k8s-cluster-provider.yaml" "yaml" %}}
 
 ### K8s Cluster User
 
-```yaml
---8<-- "docs/developer-guide/manifests/k8s-cluster-user.yaml"
-```
+{{% include-file "manifests/k8s-cluster-user.yaml" "yaml" %}}
 
 ### Solar Operator
 
-```yaml
---8<-- "docs/developer-guide/manifests/solar-operator.yaml"
-```
+{{% include-file "manifests/solar-operator.yaml" "yaml" %}}

@@ -1,9 +1,9 @@
 ---
+title: "UI Architecture: Go Backend-for-Frontend with React SPA"
+weight: 110
 status: proposed
 date: 2026-04-11
 ---
-
-# UI Architecture: Go Backend-for-Frontend with React SPA
 
 ## Context and Problem Statement
 

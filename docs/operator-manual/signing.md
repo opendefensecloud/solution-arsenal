@@ -1,9 +1,11 @@
-# Signing rendered charts
+---
+title: Signing rendered charts
+---
 
 This page is for operators of a SolAr installation, more precisely for whoever
 provides the target clusters. It covers how to give a Target a signing key and
 how to rotate that key. For how signing works inside SolAr, see the [Target
-controller](../developer-guide/target_controller.md) and [ADR
+controller](../developer-guide/controllers/target_controller.md) and [ADR
 014](../developer-guide/adrs/014-artifact-signing.md).
 
 ## Give a Target a signing key

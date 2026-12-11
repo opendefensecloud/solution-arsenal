@@ -1,4 +1,7 @@
-# Reference Architecture
+---
+title: Reference Architecture
+weight: 20
+---
 
 SolAr is intentionally flexible: roles, namespaces, registries and resources can be
 laid out in many ways. That flexibility can lead to *choice paralysis* when standing
@@ -161,27 +164,21 @@ component version and labels to your environment.
 Two registries: `source` holds the OCM components and application images target
 clusters pull; `render` receives the Helm charts SolAr renders.
 
-```yaml
---8<-- "docs/operator-manual/manifests/registries.yaml"
-```
+{{% include-file "manifests/registries.yaml" "yaml" %}}
 
 ### Release (K8s Cluster Provider namespace)
 
 The `Release` selects a `ComponentVersion` from the catalog namespace (a
 cross-namespace reference) and declares the target namespace on the cluster.
 
-```yaml
---8<-- "docs/operator-manual/manifests/release.yaml"
-```
+{{% include-file "manifests/release.yaml" "yaml" %}}
 
 ### Target (K8s Cluster User namespace)
 
 The `Target` represents a registered cluster. Its labels are matched by the
 `Profile`; its `renderRegistryRef` points at the provider's `render` Registry.
 
-```yaml
---8<-- "docs/operator-manual/manifests/target.yaml"
-```
+{{% include-file "manifests/target.yaml" "yaml" %}}
 
 ### Profile and RegistryBindings (K8s Cluster Provider namespace)
 
@@ -189,19 +186,15 @@ The `Profile` matches Targets by label and automatically creates a `ReleaseBindi
 for each — this is the trigger that starts rendering. The `RegistryBinding`s grant
 the Target permission to use the source and render registries.
 
-```yaml
---8<-- "docs/operator-manual/manifests/profile.yaml"
-```
+{{% include-file "manifests/profile.yaml" "yaml" %}}
 
-```yaml
---8<-- "docs/operator-manual/manifests/registry-bindings.yaml"
-```
+{{% include-file "manifests/registry-bindings.yaml" "yaml" %}}
 
-!!! note "Profile vs. manual ReleaseBinding"
-    A `Profile` is the recommended way to bind a Release to a fleet of Targets
-    because it scales to many clusters and reconciles new Targets automatically. For
-    a one-off deployment to a single Target you can create the `ReleaseBinding`
-    directly instead of a Profile.
+> [!NOTE] Profile vs. manual ReleaseBinding
+> A `Profile` is the recommended way to bind a Release to a fleet of Targets
+> because it scales to many clusters and reconciles new Targets automatically. For
+> a one-off deployment to a single Target you can create the `ReleaseBinding`
+> directly instead of a Profile.
 
 ## End-to-end flow
 

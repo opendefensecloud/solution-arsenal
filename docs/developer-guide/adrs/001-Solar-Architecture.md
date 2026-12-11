@@ -1,8 +1,7 @@
 ---
+title: SolAr Architecture
+weight: 20
 status: accepted
-date:
 ---
-
-# SolAr Architecture
 
 ![Solar Architecture](./img/solar-architecture.drawio.svg)

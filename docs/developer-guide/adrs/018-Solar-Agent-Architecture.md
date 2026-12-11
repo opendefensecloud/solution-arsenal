@@ -1,9 +1,9 @@
 ---
+title: Solar Agent Architecture
+weight: 200
 status: accepted
 date: 2026-11-02
 ---
-
-# Solar Agent Architecture
 
 ## Context and Problem Statement
 

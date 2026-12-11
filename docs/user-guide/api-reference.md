@@ -1,4 +1,7 @@
-# API Reference
+---
+title: API Reference
+weight: 60
+---
 
 ## Packages
 - [solar.opendefense.cloud/v1alpha1](#solaropendefensecloudv1alpha1)
