@@ -206,6 +206,15 @@ func (r *RenderArtifactReconciler) recordDigest(ctx context.Context, artifact *s
 		return nil
 	}
 
+	// The cache may not have seen the digest a previous reconcile recorded yet.
+	latest := &solarv1alpha1.RenderArtifact{}
+	if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(artifact), latest); err != nil {
+		return fmt.Errorf("failed to re-read RenderArtifact before reading its digest: %w", err)
+	}
+	if latest.Status.Digest != "" {
+		return nil
+	}
+
 	registryHost := normalizeRegistryHost(artifact.Spec.BaseURL)
 	rawRef := registryHost + "/" + strings.TrimPrefix(artifact.Spec.Repository, "/") + ":" + artifact.Spec.Tag
 
