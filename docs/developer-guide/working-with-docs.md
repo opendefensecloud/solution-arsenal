@@ -1,6 +1,6 @@
 ---
 title: Documentation Setup
-weight: 7
+weight: 70
 ---
 
 The documentation is written in Markdown in [`docs/`](https://github.com/opendefensecloud/solution-arsenal/tree/main/docs) and built into a website with [Hugo](https://gohugo.io/) and the [Hextra](https://imfing.github.io/hextra/) theme. The Hugo configuration and the few templates the site adds live in [`site/`](https://github.com/opendefensecloud/solution-arsenal/tree/main/site). Hugo and Go (for Hugo modules) are part of the dev shell.

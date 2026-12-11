@@ -1,6 +1,6 @@
 ---
 title: Solution Arsenal (SolAr) Developer Guide
-weight: 2
+weight: 20
 ---
 
 This guide provides technical information for developers contributing to the Solution Arsenal (SolAr) project. It covers the development workflow, build system, code organization, and common development tasks. For detailed information about specific topics, see the referenced sections.

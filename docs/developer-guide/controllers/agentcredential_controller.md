@@ -1,6 +1,6 @@
 ---
 title: AgentCredential Controller
-weight: 6
+weight: 60
 ---
 
 ## Overview

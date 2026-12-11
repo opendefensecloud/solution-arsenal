@@ -1,6 +1,6 @@
 ---
 title: Roles
-weight: 11
+weight: 110
 ---
 
 The roles serve as a blueprint for the intended usage scenario of Solar. These definitions are not rigid constraints; users can adapt, combine, or customize permissions in the boundaries set by Solar.

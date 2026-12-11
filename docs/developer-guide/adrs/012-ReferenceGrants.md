@@ -1,6 +1,6 @@
 ---
 title: Cross-Namespace References via ReferenceGrants
-weight: 14
+weight: 140
 status: accepted
 date: 2026-05-19
 ---

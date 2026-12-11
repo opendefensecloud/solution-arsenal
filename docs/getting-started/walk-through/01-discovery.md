@@ -1,6 +1,6 @@
 ---
 title: Discovery
-weight: 1
+weight: 10
 ---
 
 ## Prerequisites

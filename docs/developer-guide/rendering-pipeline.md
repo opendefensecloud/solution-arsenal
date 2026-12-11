@@ -1,6 +1,6 @@
 ---
 title: Rendering Pipeline
-weight: 4
+weight: 40
 ---
 
 This document describes how SolAr renders Helm charts for deployment targets and how the resulting FluxCD resources relate to each other.

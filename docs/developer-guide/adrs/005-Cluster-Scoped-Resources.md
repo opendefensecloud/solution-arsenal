@@ -1,6 +1,6 @@
 ---
 title: Cluster-Scoped Resources
-weight: 6
+weight: 60
 status: superseded
 date: 2026-03-19
 ---

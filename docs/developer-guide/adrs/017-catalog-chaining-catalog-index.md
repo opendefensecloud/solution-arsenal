@@ -1,6 +1,6 @@
 ---
 title: "Catalog Chaining: Catalog-Index Model"
-weight: 19
+weight: 190
 status: proposed
 date: 2026-08-21
 ---

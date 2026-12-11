@@ -1,6 +1,6 @@
 ---
 title: Solar Artifact Signing
-weight: 16
+weight: 160
 status: accepted
 date: 2026-07-06
 ---

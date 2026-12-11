@@ -1,6 +1,6 @@
 ---
 title: ReleaseBinding Controller Documentation
-weight: 3
+weight: 30
 ---
 
 ## Overview

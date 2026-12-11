@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-weight: 1
+weight: 10
 ---
 
 To try out SolAr, you can install it and go through the [walk-through](./walk-through/_index.md).

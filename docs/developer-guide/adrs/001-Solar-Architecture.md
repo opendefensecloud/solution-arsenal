@@ -1,6 +1,6 @@
 ---
 title: SolAr Architecture
-weight: 2
+weight: 20
 status: accepted
 ---
 

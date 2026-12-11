@@ -1,6 +1,6 @@
 ---
 title: OCM Packaging Contract
-weight: 1
+weight: 10
 ---
 
 SolAr lists and deploys applications that are packaged as

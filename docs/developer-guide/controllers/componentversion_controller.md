@@ -1,6 +1,6 @@
 ---
 title: ComponentVersion Controller Documentation
-weight: 1
+weight: 10
 ---
 
 ## Overview

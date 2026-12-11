@@ -1,6 +1,6 @@
 ---
 title: Profile Controller Documentation
-weight: 4
+weight: 40
 ---
 
 ## Overview

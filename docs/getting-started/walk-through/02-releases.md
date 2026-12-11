@@ -1,6 +1,6 @@
 ---
 title: Releases
-weight: 2
+weight: 20
 ---
 
 `Releases` allow the user to add parameters to a `ComponentVersion`. A Release

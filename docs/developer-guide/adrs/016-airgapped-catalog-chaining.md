@@ -1,6 +1,6 @@
 ---
 title: Air-Gapped Catalog Chaining via Offline OCM Transport
-weight: 18
+weight: 180
 status: proposed
 date: 2026-08-19
 ---

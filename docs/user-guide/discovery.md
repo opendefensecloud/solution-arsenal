@@ -1,6 +1,6 @@
 ---
 title: SolAr Discovery
-weight: 2
+weight: 20
 ---
 
 SolAr Discovery is a standalone tool that scans OCI registries for

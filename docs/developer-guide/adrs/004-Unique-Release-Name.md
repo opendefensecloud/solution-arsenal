@@ -1,6 +1,6 @@
 ---
 title: Unique Release Name
-weight: 5
+weight: 50
 status: accepted
 date: 2026-03-06
 ---

@@ -1,6 +1,6 @@
 ---
 title: Contributor Covenant Code of Conduct
-weight: 1
+weight: 10
 ---
 
 ## Our Pledge

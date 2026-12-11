@@ -1,6 +1,6 @@
 ---
 title: Reference Architecture
-weight: 2
+weight: 20
 ---
 
 SolAr is intentionally flexible: roles, namespaces, registries and resources can be

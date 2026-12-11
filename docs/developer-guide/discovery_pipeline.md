@@ -1,6 +1,6 @@
 ---
 title: Discovery Pipeline Documentation
-weight: 12
+weight: 120
 ---
 
 ## Overview

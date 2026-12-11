@@ -1,6 +1,6 @@
 ---
 title: Development Cluster with Kind
-weight: 5
+weight: 50
 ---
 
 This guide describes how to set up a local development cluster using [Kind](https://kind.sigs.k8s.io/) for testing and developing SolAr.

@@ -1,6 +1,6 @@
 ---
 title: Products with Several Helm Charts
-weight: 22
+weight: 220
 status: proposed
 date: 2026-11-19
 ---

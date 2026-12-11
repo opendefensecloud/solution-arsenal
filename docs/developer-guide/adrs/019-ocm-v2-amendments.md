@@ -1,6 +1,6 @@
 ---
 title: OCM v2 Amendments to Component Dependencies and Catalog Chaining
-weight: 21
+weight: 210
 status: accepted
 date: 2026-11-03
 ---

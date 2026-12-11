@@ -1,6 +1,6 @@
 ---
 title: Frontend Development
-weight: 6
+weight: 60
 ---
 
 This guide describes how to develop the SolAr frontend (the `web/` package) against a local Kind cluster.

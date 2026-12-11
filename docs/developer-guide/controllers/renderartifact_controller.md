@@ -1,6 +1,6 @@
 ---
 title: RenderArtifact Controller Documentation
-weight: 10
+weight: 100
 ---
 
 ## Overview

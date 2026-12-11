@@ -1,6 +1,6 @@
 ---
 title: Bootstrap
-weight: 3
+weight: 30
 ---
 
 ## Register the render registry

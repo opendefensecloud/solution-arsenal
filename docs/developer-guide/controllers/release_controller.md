@@ -1,6 +1,6 @@
 ---
 title: Release Controller Documentation
-weight: 2
+weight: 20
 ---
 
 ## Overview

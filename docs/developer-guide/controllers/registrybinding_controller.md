@@ -1,6 +1,6 @@
 ---
 title: RegistryBinding Controller Documentation
-weight: 8
+weight: 80
 ---
 
 ## Overview

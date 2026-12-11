@@ -1,6 +1,6 @@
 ---
 title: Rename HydratedTarget to Bootstrap
-weight: 8
+weight: 80
 status: accepted
 date: 2026-04-02
 ---

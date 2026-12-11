@@ -1,6 +1,6 @@
 ---
 title: Helm Values Templating
-weight: 5
+weight: 50
 ---
 
 SolAr supports an optional **values template** that ships alongside a Helm

@@ -1,6 +1,6 @@
 ---
 title: TargetReport Controller
-weight: 7
+weight: 70
 ---
 
 ## Overview

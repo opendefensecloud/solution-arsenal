@@ -1,6 +1,6 @@
 ---
 title: Agent Registration
-weight: 3
+weight: 30
 ---
 
 Every `Target` gets its own `solar-agent`. The agent reports the state of the

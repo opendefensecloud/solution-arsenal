@@ -1,6 +1,6 @@
 ---
 title: CI Nix binary cache (Cachix)
-weight: 8
+weight: 80
 ---
 
 GitHub Actions workflows in `opendefensecloud/solution-arsenal` run

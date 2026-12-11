@@ -1,6 +1,6 @@
 ---
 title: SolAr Discovery Architecture
-weight: 3
+weight: 30
 status: accepted
 ---
 

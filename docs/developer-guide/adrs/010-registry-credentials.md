@@ -1,6 +1,6 @@
 ---
 title: Registry Binding Credentials
-weight: 12
+weight: 120
 status: accepted
 date: 2026-04-13
 ---

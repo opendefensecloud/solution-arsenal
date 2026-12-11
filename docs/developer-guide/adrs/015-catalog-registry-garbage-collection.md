@@ -1,6 +1,6 @@
 ---
 title: Garbage Collection for the Solar Catalog and Registry
-weight: 17
+weight: 170
 status: accepted
 date: 2026-08-18
 ---

@@ -1,6 +1,6 @@
 ---
 title: Solar Catalog Chaining via ARC
-weight: 15
+weight: 150
 status: accepted
 date: 2026-06-11
 ---

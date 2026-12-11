@@ -1,6 +1,6 @@
 ---
 title: Split Target Concerns into Registry, ReleaseBinding and RegistryBinding
-weight: 10
+weight: 100
 status: accepted
 date: 2026-04-09
 ---

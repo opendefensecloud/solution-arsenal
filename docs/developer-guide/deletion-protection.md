@@ -1,6 +1,6 @@
 ---
 title: Deletion Protection
-weight: 13
+weight: 130
 ---
 
 A ComponentVersion, Release or Registry cannot be deleted while another object

@@ -1,6 +1,6 @@
 ---
 title: Walk-Through
-weight: 1
+weight: 10
 ---
 
 This walk-through deploys an OCM-packaged application through SolAr's full pipeline: from registry discovery to a running workload on a target cluster.
