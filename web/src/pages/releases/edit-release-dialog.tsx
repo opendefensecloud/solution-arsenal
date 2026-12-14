@@ -11,6 +11,7 @@ import { btnPrimary, btnGhost } from '@/components/ui/controls'
 import { ReleaseFormFields } from './release-form-fields'
 import {
   buildReleasePatch,
+  clearEditedYamlErrors,
   parseReleaseForm,
   releaseToForm,
   type ReleaseForm,
@@ -72,7 +73,10 @@ export function EditReleaseDialog({
       <ReleaseFormFields
         namespace={release.metadata.namespace}
         form={form}
-        onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+        onChange={(patch) => {
+          setForm((f) => ({ ...f, ...patch }))
+          setErrors((current) => clearEditedYamlErrors(current, patch))
+        }}
         errors={errors}
         uniqueNameReadOnly
       />
