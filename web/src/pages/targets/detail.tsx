@@ -19,7 +19,7 @@ import { DetailHeader } from '@/components/ui/detail-header'
 import { StatGrid } from '@/components/ui/stat-grid'
 import { DetailSection } from '@/components/ui/detail-section'
 import { ConditionsTable } from '@/components/ui/conditions-table'
-import { YamlBlock } from '@/components/ui/yaml-block'
+import { YamlField, stringifyYaml } from '@/components/yaml-field'
 
 function hasData(v: unknown) {
   return v != null && (typeof v !== 'object' || Object.keys(v as object).length > 0)
@@ -122,7 +122,7 @@ export function TargetDetailPage() {
 
       {hasData(target.spec.userdata) && (
         <DetailSection title="User Data">
-          <YamlBlock value={target.spec.userdata} />
+          <YamlField readOnly label="User Data" value={stringifyYaml(target.spec.userdata)} />
         </DetailSection>
       )}
 
