@@ -317,12 +317,19 @@ kubectl get renderartifacts -n <target-namespace> \
     those. The check cannot tell them apart: treat such a line as forged
     unless you can account for it otherwise.
 
+    A match is strong evidence, not proof. SolAr reads each digest from the
+    registry shortly after it pushes the chart, so a chart overwritten in
+    that moment is recorded as SolAr's.
+
     helm-controller appends the digest to the version unless it runs with
     `--feature-gates=DisableChartDigestTracking=true`. Without it, this check
     is not possible. Helm keeps only the latest revisions (the HelmRelease's
     `spec.maxHistory`, 5 by default), so an older install cannot be checked
-    this way. Don't rely on the [solar-agent](./solar-agent.md) here: its
-    own chart may have been forged with the leaked key as well.
+    this way. If the key may have leaked before the oldest revision, check
+    the audit records you have, such as Kubernetes audit logs of the Helm
+    release Secrets, or treat the target cluster as compromised. Don't rely
+    on the [solar-agent](./solar-agent.md) here: its own chart may have been
+    forged with the leaked key as well.
 
     If a forged chart was installed at any point, treat the target cluster as
     compromised. Helm removes the chart's own resources once SolAr's chart
