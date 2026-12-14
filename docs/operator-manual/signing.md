@@ -212,7 +212,17 @@ If the render registry's write credentials may have leaked as well, rotate
 them first, or whoever has them can push a forged chart again after you clean
 up. SolAr pushes with the same credentials, so don't only revoke them: create
 new ones, put them into the Secret named by the Registry's `solarSecretRef`,
-and then revoke the old ones.
+and into the target clusters' pull Secrets if they pull with the same
+credentials, and then revoke the old ones.
+
+Save the digests SolAr has recorded so far before step 1. Step 4 needs them,
+and SolAr deletes the RenderArtifacts of the old charts once the new ones are
+ready:
+
+```sh
+kubectl get renderartifacts -n <target-namespace> \
+  -o custom-columns=CHART:.status.chartURL,DIGEST:.status.digest > digests-before.txt
+```
 
 1. **Swap the private key** as in step 2 of [Rotating a key](#rotating-a-key).
 2. **Replace the public key** in the Secrets on the target cluster with the
@@ -257,39 +267,58 @@ and then revoke the old ones.
       Some registries delete a manifest only by its digest, not by its tag.
 
     - **The digest differs:** `v0.0.<bootstrapVersion>` was overwritten, and
-      SolAr does not push it again. Swap the private key once more (steps 1
-      and 2 with another new keypair), and SolAr renders everything again
-      under new tags.
+      SolAr does not push it again. Save the digests again, to a second file
+      for step 4, and swap the private key once more (steps 1 and 2 with
+      another new keypair). SolAr then renders everything again under new
+      tags.
 
     On Flux 2.10 and later, the source shows `VerificationError` in both
     cases. Earlier versions show no error for a forged chart they pulled
     before step 2.
 
 4. **Check what the target cluster has installed.** A forged chart signed with
-   the leaked key and pulled before the swap could still be installed, and a
-   source that fetched the new chart says nothing about whether Helm installed
-   it. On the SolAr cluster, list the digests SolAr pushed:
+   the leaked key and pulled before the swap may have been installed, even if
+   SolAr's chart has replaced it since. On the SolAr cluster, list the digests
+   SolAr recorded for the new charts:
 
     ```sh
     kubectl get renderartifacts -n <target-namespace> \
       -o custom-columns=CHART:.status.chartURL,DIGEST:.status.digest
     ```
 
-    On the target cluster, the HelmReleases of SolAr's charts, chart
-    `bootstrap-<target>` and each chart `release-<release>`, must be `Ready`,
-    with a chart version that ends in the first 12 hex characters of its
-    chart's digest. A forged chart is `Ready` too, so the digest is what
-    tells them apart. The other HelmReleases install the components' own
-    charts, which SolAr doesn't render:
+    On the target cluster, list the HelmReleases of SolAr's charts, chart
+    `bootstrap-<target>` and each chart `release-<release>`, with the Helm
+    release each one manages. The other HelmReleases install the components'
+    own charts, which SolAr doesn't render:
 
     ```sh
     kubectl get helmreleases -n <namespace> \
-      -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,CHART:.status.history[0].chartName,VERSION:.status.history[0].chartVersion'
+      -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,CHART:.status.history[0].chartName,RELEASE:.status.history[0].name,STORAGE:.status.storageNamespace'
     ```
+
+    Then list what each of these Helm releases has installed. The HelmRelease
+    status only keeps the last two installs, Helm keeps more:
+
+    ```sh
+    helm history <release> -n <storage-namespace>
+    ```
+
+    The chart version in the `CHART` column ends in the first 12 hex
+    characters of the chart's digest. The last line, the current install,
+    must match a digest of the new charts, and every line since the key may
+    have leaked must match one of them or of the saved digests. A HelmRelease
+    with a forged chart is `Ready` too, so the digest is what tells them
+    apart.
+
+    Run this check right after step 3. Once the Target renders again, SolAr
+    deletes the RenderArtifacts of the charts it replaces, and their digests
+    are gone as well.
 
     helm-controller appends the digest to the version unless it runs with
     `--feature-gates=DisableChartDigestTracking=true`. Without it, this check
-    is not possible. Don't rely on the [solar-agent](./solar-agent.md) here: its
+    is not possible. Helm keeps only the latest revisions (the HelmRelease's
+    `spec.maxHistory`, 5 by default), so an older install cannot be checked
+    this way. Don't rely on the [solar-agent](./solar-agent.md) here: its
     own chart may have been forged with the leaked key as well.
 
     If a forged chart was installed at any point, treat the target cluster as
