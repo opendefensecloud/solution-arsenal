@@ -18,8 +18,12 @@ verifies the release charts with the public key before it uses them, and the
 bootstrap chart once you add `verify` to its OCIRepository (see [Verify the
 bootstrap chart at first contact](#verify-the-bootstrap-chart-at-first-contact)).
 A valid signature proves that SolAr rendered the chart for this Target and that
-nobody changed it since. The charts the releases pull from the components'
-source registries are not signed by SolAr.
+nobody changed it since. Until
+[#1073](https://github.com/opendefensecloud/solution-arsenal/issues/1073) is
+fixed, there is one exception: SolAr signs what the chart tag points to right
+after the push, so whoever can write to the render registry and replaces the
+chart in that moment gets it signed. The charts the releases pull from the
+components' source registries are not signed by SolAr.
 
 It does not prove that the chart is the newest one. An older chart SolAr signed
 for the same Target still verifies, so whoever can write to the render registry
@@ -307,8 +311,8 @@ kubectl get renderartifacts -n <target-namespace> \
     characters of the chart's digest. The line with `STATUS` `deployed` is
     the current install and must match a digest of the new charts. Every line
     since the key may have leaked must match one of them or of the saved
-    digests. A HelmRelease with a forged chart is `Ready` too, so the digest
-    is what tells them apart.
+    digests. A HelmRelease with a forged chart is `Ready` too, so only the
+    digest can tell them apart.
 
     Run this check right after step 3. Once the Target renders again, SolAr
     deletes the RenderArtifacts of the charts it replaces, and their digests
@@ -325,9 +329,12 @@ kubectl get renderartifacts -n <target-namespace> \
     `--feature-gates=DisableChartDigestTracking=true`. Without it, this check
     is not possible. Helm keeps only the latest revisions (the HelmRelease's
     `spec.maxHistory`, 5 by default), so an older install cannot be checked
-    this way. If the key may have leaked before the oldest revision, check
-    the audit records you have, such as Kubernetes audit logs of the Helm
-    release Secrets, or treat the target cluster as compromised. Don't rely
+    this way. Neither can a release that was removed since the key may have
+    leaked, as its Helm history went with it. For both, only audit records
+    that cover that time and show which charts were installed can help:
+    Kubernetes audit logs at `Metadata` level show that a Helm release Secret
+    changed, not what it holds. Without such records, treat the target
+    cluster as compromised. Don't rely
     on the [solar-agent](./solar-agent.md) here: its own chart may have been
     forged with the leaked key as well.
 
