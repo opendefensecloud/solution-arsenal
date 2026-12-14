@@ -88,6 +88,17 @@ describe('PipelinePage', () => {
     expect(screen.queryByText('Skipped')).toBeNull()
   })
 
+  it('follows the accepted binding when an unresolved one for the same cell comes first', async () => {
+    bindings.items = [
+      binding({ status: 'Unknown', reason: 'Unresolved', message: 'orphaned' }, 'orphan'),
+      binding({ status: 'True', reason: 'Ready' }, 'manual'),
+    ]
+    renderPage()
+
+    expect(await screen.findAllByText('Pending')).toHaveLength(2)
+    expect(screen.queryByTitle('orphaned')).toBeNull()
+  })
+
   it('shows a bound, unrendered binding as Pending', async () => {
     bindings.items = [binding()]
     renderPage()

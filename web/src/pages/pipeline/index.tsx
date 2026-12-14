@@ -66,13 +66,15 @@ export function PipelinePage() {
   const allRenderTasks = useMemo(() => renderTasksQ.data?.items ?? [], [renderTasksQ.data])
 
   const bindingByCell = useMemo(() => {
+    const worse: Record<string, number> = { Filtered: 0, Unresolved: 1 }
+    const rank = (b: ReleaseBinding) =>
+      worse[getCondition(b.status?.conditions, 'Deployed')?.reason ?? ''] ?? 2
     const map = new Map<string, ReleaseBinding>()
     for (const b of allBindings) {
       const targetNs = b.spec.targetRef.namespace || b.metadata.namespace
       const key = `${b.metadata.namespace}/${b.spec.releaseRef.name}/${targetNs}/${b.spec.targetRef.name}`
       const prev = map.get(key)
-      if (!prev || getCondition(prev.status?.conditions, 'Deployed')?.reason === 'Filtered')
-        map.set(key, b)
+      if (!prev || rank(b) > rank(prev)) map.set(key, b)
     }
     return map
   }, [allBindings])
