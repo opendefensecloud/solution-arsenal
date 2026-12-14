@@ -4,11 +4,26 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Maximize2, Minimize2 } from 'lucide-react'
-import { defaultKeymap, history, historyKeymap, indentWithTab, selectAll } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  invertedEffects,
+  selectAll,
+} from '@codemirror/commands'
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { diagnosticCount, forEachDiagnostic, linter, setDiagnosticsEffect } from '@codemirror/lint'
-import { Compartment, EditorState, Transaction, type Range } from '@codemirror/state'
+import {
+  Compartment,
+  EditorState,
+  MapMode,
+  StateEffect,
+  StateField,
+  Transaction,
+  type Range,
+} from '@codemirror/state'
 import {
   Decoration,
   EditorView,
@@ -127,17 +142,48 @@ function hasFinalCursorRow(doc: EditorState['doc']) {
   return doc.lines > 1 && doc.line(doc.lines).length === 0
 }
 
+const restoreHiddenFinalBreak = StateEffect.define<boolean>()
+
+function nextHiddenFinalBreak(tr: Transaction, wasHidden: boolean): boolean {
+  let restored: boolean | undefined
+  for (const effect of tr.effects) {
+    if (effect.is(restoreHiddenFinalBreak)) restored = effect.value
+  }
+  if (restored !== undefined) return restored
+  if (!tr.docChanged || !wasHidden) return wasHidden
+
+  // An exact copy/paste keeps the terminator even when it replaces the whole document.
+  return (
+    tr.changes.mapPos(tr.startState.doc.length, -1, MapMode.TrackBefore) === tr.changes.newLength ||
+    tr.newDoc.eq(tr.startState.doc)
+  )
+}
+
+const hasHiddenFinalBreak = StateField.define<boolean>({
+  create: ({ doc }) => hasFinalCursorRow(doc),
+  update: (wasHidden, tr) => nextHiddenFinalBreak(tr, wasHidden),
+  provide: (field) =>
+    invertedEffects.of((tr) => {
+      const previous = tr.startState.field(field)
+      return nextHiddenFinalBreak(tr, previous) === previous
+        ? []
+        : [restoreHiddenFinalBreak.of(previous)]
+    }),
+})
+
 const hiddenFinalBreak = Decoration.replace({})
-const collapseFinalRow = EditorView.decorations.compute(['doc'], ({ doc }) =>
-  hasFinalCursorRow(doc)
-    ? Decoration.set(hiddenFinalBreak.range(doc.length - 1, doc.length))
+const collapseFinalRow = EditorView.decorations.compute(['doc', hasHiddenFinalBreak], (state) =>
+  state.field(hasHiddenFinalBreak)
+    ? Decoration.set(hiddenFinalBreak.range(state.doc.length - 1, state.doc.length))
     : Decoration.none
 )
 
 const skipHiddenFinalRow = EditorState.transactionFilter.of((tr) => {
   const { main } = tr.newSelection
   // Keep the terminator in selections for copying, but never place a caret after it.
-  return main.empty && main.head === tr.changes.newLength && hasFinalCursorRow(tr.newDoc)
+  return main.empty &&
+    main.head === tr.changes.newLength &&
+    nextHiddenFinalBreak(tr, tr.startState.field(hasHiddenFinalBreak))
     ? [tr, { selection: { anchor: main.head - 1 }, sequential: true }]
     : tr
 })
@@ -145,6 +191,7 @@ const skipHiddenFinalRow = EditorState.transactionFilter.of((tr) => {
 const editorExtensions = [
   yaml(),
   lineNumbers(),
+  hasHiddenFinalBreak,
   collapseFinalRow,
   skipHiddenFinalRow,
   EditorView.lineWrapping,

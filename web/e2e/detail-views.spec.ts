@@ -282,6 +282,20 @@ test.describe("YAML editor", () => {
     ]);
   });
 
+  test("types a second YAML line in initially empty target userdata", async ({ page }) => {
+    await page.goto(targetPath);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Edit ${TARGET.metadata.name}` });
+    const editor = dialog.getByRole("textbox", { name: "Userdata (YAML)" });
+    const rows = editor.locator(".cm-line");
+    await editor.focus();
+    await page.keyboard.type("a: 1");
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(2);
+    await page.keyboard.type("b: 2");
+    await expect(rows).toHaveText(["a: 1", "b: 2"]);
+  });
+
   test("preserves existing and newly typed trailing newlines in target userdata", async ({ page }) => {
     const userdata = { script: "first\nlast\n\n" };
     await page.route(
