@@ -304,15 +304,18 @@ kubectl get renderartifacts -n <target-namespace> \
     ```
 
     The chart version in the `CHART` column ends in the first 12 hex
-    characters of the chart's digest. The last line, the current install,
-    must match a digest of the new charts, and every line since the key may
-    have leaked must match one of them or of the saved digests. A HelmRelease
-    with a forged chart is `Ready` too, so the digest is what tells them
-    apart.
+    characters of the chart's digest. The line with `STATUS` `deployed` is
+    the current install and must match a digest of the new charts. Every line
+    since the key may have leaked must match one of them or of the saved
+    digests. A HelmRelease with a forged chart is `Ready` too, so the digest
+    is what tells them apart.
 
     Run this check right after step 3. Once the Target renders again, SolAr
     deletes the RenderArtifacts of the charts it replaces, and their digests
-    are gone as well.
+    are gone as well. The same holds for charts SolAr replaced between the
+    leak and step 1, so a line that matches neither list is forged or one of
+    those. The check cannot tell them apart: treat such a line as forged
+    unless you can account for it otherwise.
 
     helm-controller appends the digest to the version unless it runs with
     `--feature-gates=DisableChartDigestTracking=true`. Without it, this check
