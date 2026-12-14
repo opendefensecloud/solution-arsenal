@@ -2168,6 +2168,9 @@ var _ = Describe("solar", Ordered, func() {
 				dockerPush      = "sign-docker-registry"
 				publicKeySecret = "sign-pub"
 				verifyFlux      = "bootstrap-" + signTarget1
+				lateTarget      = "sign-tgt-late"
+				latePub         = "sign-late-pub"
+				lateFlux        = "bootstrap-" + lateTarget
 			)
 
 			var (
@@ -2324,6 +2327,12 @@ var _ = Describe("solar", Ordered, func() {
 					{"releasebinding", invalidKey},
 					{"releasebinding", wrongPwKey},
 					{"releasebinding", dockerTarget},
+					{"helmrelease.helm.toolkit.fluxcd.io", lateFlux},
+					{"ocirepository.source.toolkit.fluxcd.io", lateFlux},
+					{"releasebinding", lateTarget},
+					{"target", lateTarget},
+					{"secret", lateTarget},
+					{"secret", latePub},
 					{"target", signTarget1},
 					{"target", signTarget2},
 					{"target", invalidKey},
@@ -2481,10 +2490,10 @@ var _ = Describe("solar", Ordered, func() {
 			innerSelector := "helm.toolkit.fluxcd.io/name=" + verifyFlux
 
 			// requestReconcile asks Flux to reconcile the bootstrap OCIRepository
-			// and the one it rendered for the Release.
-			requestReconcile := func(g Gomega) {
+			// named bootstrap and the one it rendered for the Release.
+			requestReconcile := func(g Gomega, bootstrap string) {
 				now := "reconcile.fluxcd.io/requestedAt=" + time.Now().Format(time.RFC3339Nano)
-				for _, sel := range [][]string{{verifyFlux}, {"-l", innerSelector}} {
+				for _, sel := range [][]string{{bootstrap}, {"-l", "helm.toolkit.fluxcd.io/name=" + bootstrap}} {
 					args := append([]string{"annotate", "ocirepositories.source.toolkit.fluxcd.io", "-n", testns, "--overwrite"}, sel...)
 					args = append(args, now)
 					_, err := run(exec.Command(kubectlBinary, args...))
@@ -2498,7 +2507,7 @@ var _ = Describe("solar", Ordered, func() {
 				GinkgoHelper()
 
 				Eventually(func(g Gomega) {
-					requestReconcile(g)
+					requestReconcile(g, verifyFlux)
 					output, err := run(exec.Command(kubectlBinary, "get", "ocirepositories.source.toolkit.fluxcd.io",
 						"-n", testns, "-l", innerSelector, "-o",
 						`jsonpath={range .items[*]}{.spec.verify.provider}/{.spec.verify.secretRef.name}/{.status.conditions[?(@.type=="SourceVerified")].status}{"\n"}{end}`))
@@ -2589,6 +2598,137 @@ var _ = Describe("solar", Ordered, func() {
 				revision := innerSource(".status.artifact.revision")
 				Expect(revision).To(Equal(verifiedRevision))
 				Expect(revision).NotTo(ContainSubstring(tamperedDesc.Digest.String()))
+			})
+
+			// Follows "Turn on signing for a running Target" in the operator guide.
+			It("turns on signing for a Target that already runs unsigned charts", func() {
+				lateSelector := "helm.toolkit.fluxcd.io/name=" + lateFlux
+
+				// tag returns the tag of a renderedRefs reference.
+				tag := func(ref string) string { return ref[strings.LastIndex(ref, ":")+1:] }
+
+				By("running the Target unsigned, with a bootstrap OCIRepository that does not verify")
+				applyPatched("target.yaml", fmt.Sprintf(`[
+					{"op": "replace", "path": "/metadata/name", "value": %q},
+					{"op": "remove", "path": "/metadata/labels"},
+					{"op": "replace", "path": "/spec/renderRegistryRef/name", "value": %q}
+				]`, lateTarget, signRegistry))
+				applyPatched("releasebinding.yaml", fmt.Sprintf(`[
+					{"op": "replace", "path": "/metadata/name", "value": %q},
+					{"op": "replace", "path": "/spec/targetRef/name", "value": %q},
+					{"op": "replace", "path": "/spec/releaseRef/name", "value": %q}
+				]`, lateTarget, lateTarget, signRelease))
+				expectBootstrapReady(lateTarget)
+				unsignedRelease, unsignedBootstrap := renderedRefs(lateTarget)
+
+				applyResource(testns, filepath.Join(dir, "test", "fixtures", "e2e", "regcred.yaml"))
+				applyPatched("bootstrap-ocirepository.yaml", fmt.Sprintf(`[
+					{"op": "replace", "path": "/metadata/name", "value": %q},
+					{"op": "replace", "path": "/spec/url", "value": "oci://zot-deploy.zot.svc.cluster.local/%s"}
+				]`, lateFlux, strings.TrimPrefix(unsignedBootstrap[:strings.LastIndex(unsignedBootstrap, ":")], zotDeployHost+"/")))
+				applyPatched("bootstrap-helmrelease.yaml", fmt.Sprintf(`[
+					{"op": "replace", "path": "/metadata/name", "value": %q},
+					{"op": "replace", "path": "/spec/chartRef/name", "value": %q},
+					{"op": "add", "path": "/spec/install/disableWait", "value": true},
+					{"op": "add", "path": "/spec/upgrade/disableWait", "value": true}
+				]`, lateFlux, lateFlux))
+
+				// expectSources waits until the bootstrap OCIRepository, and the one it
+				// rendered for the Release, each report "<verify Secret>/<SourceVerified>/<tag>".
+				expectSources := func(bootstrap, release string) {
+					GinkgoHelper()
+
+					fields := `{.spec.verify.secretRef.name}/{.status.conditions[?(@.type=="SourceVerified")].status}/{.status.artifact.revision}`
+					Eventually(func(g Gomega) {
+						requestReconcile(g, lateFlux)
+						var lines []string
+						for _, args := range [][]string{
+							{lateFlux, "-o", "jsonpath=" + fields},
+							{"-l", lateSelector, "-o", "jsonpath={range .items[*]}" + fields + "{\"\\n\"}{end}"},
+						} {
+							output, err := run(exec.Command(kubectlBinary,
+								append([]string{"get", "ocirepositories.source.toolkit.fluxcd.io", "-n", testns}, args...)...))
+							g.Expect(err).NotTo(HaveOccurred())
+							lines = append(lines, getNonEmptyLines(output)...)
+						}
+						g.Expect(lines).To(HaveLen(2), "unexpected sources %q", lines)
+						g.Expect(lines[0]).To(HavePrefix(bootstrap+"@"), "bootstrap source")
+						g.Expect(lines[1]).To(HavePrefix(release+"@"), "release source")
+					}, "5m", "5s").Should(Succeed())
+				}
+
+				expectSources("//"+tag(unsignedBootstrap), "//"+tag(unsignedRelease))
+				Eventually(func() bool {
+					return getStatusCondition(testns, "helmreleases.helm.toolkit.fluxcd.io/"+lateFlux, "Ready")
+				}, "5m").Should(BeTrue())
+
+				// patchVerify sets spec.verify of the bootstrap OCIRepository.
+				patchVerify := func(verify string) {
+					GinkgoHelper()
+
+					_, err := run(exec.Command(kubectlBinary, "patch", "ocirepositories.source.toolkit.fluxcd.io", lateFlux,
+						"-n", testns, "--type=merge", "-p", `{"spec":{"verify":`+verify+`}}`))
+					Expect(err).NotTo(HaveOccurred())
+				}
+				verifySpec := fmt.Sprintf(`{"provider":"cosign","secretRef":{"name":%q}}`, latePub)
+
+				// Step 1 of the guide.
+				By("creating the public key Secret")
+				keyPath, pubPath := writeKeyPair(workDir, lateTarget)
+				createPubSecret(latePub, pubPath)
+
+				By("adding verify too early: Flux rejects the unsigned bootstrap chart and keeps the last one")
+				patchVerify(verifySpec)
+				expectSources(latePub+"/False/"+tag(unsignedBootstrap), "//"+tag(unsignedRelease))
+				output, err := run(exec.Command(kubectlBinary, "get", "ocirepositories.source.toolkit.fluxcd.io", lateFlux, "-n", testns,
+					"-o", `jsonpath={.status.conditions[?(@.type=="SourceVerified")].message}`))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(output).To(MatchRegexp(`no (matching )?signatures`))
+				Expect(getStatusCondition(testns, "helmreleases.helm.toolkit.fluxcd.io/"+lateFlux, "Ready")).To(BeTrue())
+				patchVerify("null")
+				expectSources("//"+tag(unsignedBootstrap), "//"+tag(unsignedRelease))
+
+				// Step 2 of the guide.
+				By("creating the private key Secret and spec.signing")
+				createKeySecret(lateTarget, keyPath)
+				_, err = run(exec.Command(kubectlBinary, "patch", "target", lateTarget, "-n", testns, "--type=merge", "-p",
+					fmt.Sprintf(`{"spec":{"signing":{"solarPrivateKeySecretRef":{"name":%q},"targetPublicKeySecretName":%q}}}`,
+						lateTarget, latePub)))
+				Expect(err).NotTo(HaveOccurred())
+
+				By("waiting for SolAr to sign all charts again under new tags")
+				Eventually(func(g Gomega) {
+					output, err := run(exec.Command(kubectlBinary, "get", "rendertasks", "-n", testns, "-o",
+						fmt.Sprintf(`jsonpath={range .items[?(@.spec.ownerName==%q)]}{.spec.repository}{":"}{.spec.tag}{"\n"}{end}`, lateTarget)))
+					g.Expect(err).NotTo(HaveOccurred())
+					tasks := getNonEmptyLines(output)
+					g.Expect(tasks).To(HaveLen(2), "want one release and one bootstrap task: %s", output)
+					for _, old := range []string{unsignedRelease, unsignedBootstrap} {
+						g.Expect(tasks).NotTo(ContainElement(strings.TrimPrefix(old, zotDeployHost+"/")))
+					}
+
+					msg, err := run(exec.Command(kubectlBinary, "get", "target", lateTarget, "-n", testns, "-o",
+						`jsonpath={.status.conditions[?(@.type=="BootstrapReady")].status}/{.status.conditions[?(@.type=="BootstrapReady")].message}`))
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(msg).To(HavePrefix("True/"))
+					g.Expect(msg).NotTo(ContainSubstring(tag(unsignedBootstrap)))
+				}, "5m", "5s").Should(Succeed())
+				expectSignedBy(lateTarget, pubPath)
+				signedRelease, signedBootstrap := renderedRefs(lateTarget)
+
+				By("letting Flux pull the signed charts, the release chart already verified")
+				expectSources("//"+tag(signedBootstrap), latePub+"/True/"+tag(signedRelease))
+
+				// Step 3 of the guide.
+				By("adding verify to the bootstrap OCIRepository")
+				patchVerify(verifySpec)
+				expectSources(latePub+"/True/"+tag(signedBootstrap), latePub+"/True/"+tag(signedRelease))
+
+				// The release HelmRelease waits for the component's own chart, which
+				// does not depend on signing, so only the bootstrap is checked.
+				Eventually(func() bool {
+					return getStatusCondition(testns, "helmreleases.helm.toolkit.fluxcd.io/"+lateFlux, "Ready")
+				}, "5m").Should(BeTrue())
 			})
 
 			// Runs last: it needs the Flux objects above and recovers the tampered
@@ -2710,7 +2850,7 @@ var _ = Describe("solar", Ordered, func() {
 
 				By("letting Flux verify the new charts while both public keys are present")
 				Eventually(func(g Gomega) {
-					requestReconcile(g)
+					requestReconcile(g, verifyFlux)
 					output, err := run(exec.Command(kubectlBinary, "get", "ocirepositories.source.toolkit.fluxcd.io", verifyFlux,
 						"-n", testns, "-o", `jsonpath={.status.conditions[?(@.type=="SourceVerified")].status}/{.status.artifact.revision}`))
 					g.Expect(err).NotTo(HaveOccurred())
