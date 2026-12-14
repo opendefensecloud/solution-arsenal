@@ -1,9 +1,9 @@
 ---
-status: draft
+title: Component Contracts in Solar
+weight: 230
+status: proposed
 date: 2026-12-11
 ---
-
-# Component Contracts in Solar
 
 ## Context and Problem Statement
 
@@ -15,10 +15,6 @@ An application that creates `Certificate` objects needs the cert-manager API and
 - **Verify contracts only.** This finds missing capabilities but does not deploy their providers.
 - **Bind matching provider Releases.** Reuse Solar's existing rollout path on the same Target.
 
-## Decision Outcome
-
-Proposed: have Target reconciliation generate `ReleaseBinding`s for matching provider Releases.
-
 ### Store contracts in the Solar API
 
 OCM authors use the component descriptor labels `ext.ocm.software/component-contract.requires` and `ext.ocm.software/component-contract.provides`.
@@ -29,6 +25,8 @@ Discovery parses the labels and stores the result with the descriptor digest.
 
 Release resources store a reference to a ComponentVersion. Decide wether a projection of the Contract should be stored in the Release resource or lookups are okay.
 
+![Solar OCM Contracts](./img/021-solar-ocm-contracts.png)
+
 ### Resolve and bind providers
 
 Implement `ocm-kit`'s `Probe` interface for a Solar catalog: The probe looks for Releases in the consumer's namespace, excluding the consumer itself. Releases available via Reference Grants are out of scope for now (#Cross-Namespace-Resolving).
@@ -38,6 +36,8 @@ The probe returns the provider Release's namespace and name.
 Prefer an already bound Release over matching another one using contracts.
 
 Resolve that provider's own requirements the same way and reject cycles using a directed acyclic graph.
+
+![Solar OCM Contracts Control Flow](./img/021-solar-ocm-contracts-flow.png)
 
 ### Example
 
@@ -71,9 +71,29 @@ Querying the API to get Granted Resources is currently solved on its own by affe
 Implement a generic API that allows Listing Resources a `group/kind` in `namespace` has access to. Example signature: `ListAvailable[T](ctx, namespace, group, kind) []T` This function lists Resources of T inside the Namespace as well as Resources granted to `group/kind`s in the `namespace` using ReferenceGrants.
 Use this API in controllers and solve the FIXME perfomance / caching issues centrally. An API like this would also aid us in getting Releases we can evaluate for the contract Probe.
 
+
+## Decision Outcome
+
+The first iteration of the component-contract support should introduce an API
+model that stores the contract data in Solar's ComponentVersion Resources and
+allows resolution of contracts via ocm-kit libraries (`Probe` interface).
+
+Resolution should consider recursive dependencies and fail if dependencies
+cannot be resolved or a cyclic dependendy was detected.
+
+If multiple matching Providers are found Solar should try to parse the
+ComponentVersion's Tag as semver and choose the latest one. Fail when no
+deterministic candidate can be chosen.
+
+In the first iteration the resolution algorithm should **not** consider
+Releases in namespaces other than the target's namespace. For this we first
+want to implement the suggested improvements to ReleaseBinding and
+ReferenceGrant APIs (see headings above).
+
+component-contracts should be introduced as an alpha/unstable feature at first.
+
 ## Consequences
+
 Open Topics:
 - **`dependsOn`** This ADR suggests adding only ReleaseBindings for matches. Ordering Releases / ReleaseBindings is not defined at the time of writing this ADR.
-- **Upgrades** How does Solar handle a new Version of a dependency becoming available?
-
-Because of these unanswered questions component-contracts should be introduced as an alpha/unstable feature at first.
+- **Upgrades** How does Solar handle a new Version of a dependency becoming available? Should there be a schedule for contract resolutions?
