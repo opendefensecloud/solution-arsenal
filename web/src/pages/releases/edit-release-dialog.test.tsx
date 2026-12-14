@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { EditorView } from '@codemirror/view'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Release } from '@/api/types'
 
@@ -94,10 +95,16 @@ describe('EditReleaseDialog', () => {
     )
   })
 
-  it('does not save invalid YAML', () => {
+  it('does not save invalid YAML and clears the error after correction', () => {
     renderDialog()
-    fireEvent.change(screen.getByLabelText(/^values/i), { target: { value: 'a: [' } })
+    const textbox = screen.getByRole('textbox', { name: 'Values (YAML, optional)' })
+    const view = EditorView.findFromDOM(textbox.closest<HTMLElement>('.cm-editor')!)!
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'a: [' } }))
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
     expect(mutate).not.toHaveBeenCalled()
+    expect(textbox).toHaveAccessibleDescription(/flow sequence/i)
+
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'a: 1' } }))
+    expect(textbox).not.toHaveAttribute('aria-invalid')
   })
 })
