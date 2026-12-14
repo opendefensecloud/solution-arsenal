@@ -149,6 +149,16 @@ func TestRegistryAuth(t *testing.T) {
 			t.Fatalf("got %v, %v", a, err)
 		}
 	})
+	t.Run("dockerconfigjson keyed by a URL with a path", func(t *testing.T) {
+		for _, key := range []string{"https://reg.example.com:5000/v1/", "http://reg.example.com:5000", "reg.example.com:5000/"} {
+			s := &corev1.Secret{Namespace: "ns", Name: "legacy", Type: corev1.SecretTypeDockerConfigJson,
+				Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"other.example.com":{"username":"no"},"` + key + `":{"username":"lu","password":"lp"}}}`)}}
+			a, err := registryAuth(ctx, fake.NewClientBuilder().WithObjects(s).Build(), reg("legacy"))
+			if err != nil || userOf(t, a) != "lu" {
+				t.Fatalf("%s: got %v, %v", key, a, err)
+			}
+		}
+	})
 	t.Run("missing secret is an error", func(t *testing.T) {
 		if _, err := registryAuth(ctx, c, reg("absent")); err == nil {
 			t.Fatal("expected error")

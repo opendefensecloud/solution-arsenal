@@ -709,13 +709,7 @@ var _ = Describe("solar", Ordered, func() {
 			}).Should(Succeed())
 
 			By("verifying the rendered bootstrap Helm chart exists in the OCI registry, above the orphaned tag")
-			cluster1Bootstrap = bootstrapVersion(testns, "cluster-1", orphanBootstrapVersion)
-			Expect(cluster1Bootstrap).To(Equal(int64(orphanBootstrapVersion+1)), "the next version above the orphaned tag")
-			Eventually(func() error {
-				_, _, err := bootstrapRepo.FetchReference(ctx, bootstrapTag(cluster1Bootstrap))
-
-				return err
-			}).Should(Succeed())
+			cluster1Bootstrap = renderedBootstrapVersion(testns, "cluster-1", orphanBootstrapVersion)
 		})
 
 		It("should create ReleaseBindings when a matching profile exists", func() {
@@ -737,18 +731,7 @@ var _ = Describe("solar", Ordered, func() {
 			}).Should(Succeed())
 
 			By("verifying the renderer pushed the updated bootstrap chart, at a higher version, to zot-deploy")
-			cluster1Bootstrap = bootstrapVersion(testns, "cluster-1", cluster1Bootstrap)
-			zotProfileDeploy := newZotClient(zotDeployHost)
-			profileCtx := GinkgoT().Context()
-			Eventually(func() error {
-				repo, err := zotProfileDeploy.Repository(profileCtx, fmt.Sprintf("%s/bootstrap-cluster-1", testns))
-				if err != nil {
-					return err
-				}
-				_, _, err = repo.FetchReference(profileCtx, bootstrapTag(cluster1Bootstrap))
-
-				return err
-			}).Should(Succeed())
+			cluster1Bootstrap = renderedBootstrapVersion(testns, "cluster-1", cluster1Bootstrap)
 		})
 
 		It("should match a Target in another namespace via ReferenceGrant", func() {
@@ -882,18 +865,7 @@ var _ = Describe("solar", Ordered, func() {
 
 			By("verifying the bootstrap chart is pushed to the shared OCI registry")
 
-			crossRegBootstrap := bootstrapVersion(testns, "cluster-cross-reg", 0)
-			zotDeploy := newZotClient(zotDeployHost)
-			ctx := GinkgoT().Context()
-			Eventually(func() error {
-				repo, err := zotDeploy.Repository(ctx, fmt.Sprintf("%s/bootstrap-cluster-cross-reg", testns))
-				if err != nil {
-					return err
-				}
-				_, _, err = repo.FetchReference(ctx, bootstrapTag(crossRegBootstrap))
-
-				return err
-			}).Should(Succeed())
+			renderedBootstrapVersion(testns, "cluster-cross-reg", 0)
 		})
 
 		It("should bootstrap a cluster successfully", func() {

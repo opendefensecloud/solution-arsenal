@@ -69,3 +69,25 @@ func TestListTags_NotFoundOutsideTheTagListIsAnError(t *testing.T) {
 		t.Fatalf("expected an error, got tags %v", tags)
 	}
 }
+
+func TestListTags_NotFoundOnALaterPageIsAnError(t *testing.T) {
+	// The first page was read, so the repository exists: a 404 on the next page
+	// leaves the list incomplete, it does not make it empty.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Query().Has("last"):
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.Header().Set("Link", `</v2/ns/x/tags/list?last=v0.0.7>; rel="next"`)
+			_, _ = w.Write([]byte(`{"name":"ns/x","tags":["v0.0.7"]}`))
+		}
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	if tags, err := ociregistry.ListTags(context.Background(), host+"/ns/x", authn.Anonymous, true); err == nil {
+		t.Fatalf("expected an error, got tags %v", tags)
+	}
+}
