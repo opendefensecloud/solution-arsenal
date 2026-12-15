@@ -74,9 +74,9 @@ var _ = Describe("TargetController", Ordered, func() {
 			}
 		}
 
-		newComponentVersion = func(name string) *solarv1alpha1.ComponentVersion {
+		newComponentVersion = func() *solarv1alpha1.ComponentVersion {
 			return &solarv1alpha1.ComponentVersion{
-				Name:      name,
+				Name:      "my-cv",
 				Namespace: ns.Name,
 				Spec: solarv1alpha1.ComponentVersionSpec{
 					ComponentName: "my-component",
@@ -169,7 +169,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -201,7 +201,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -235,7 +235,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			}
 			Expect(k8sClient.Create(ctx, sourceRegistry)).To(Succeed())
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-			Expect(k8sClient.Create(ctx, newComponentVersion("my-cv"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newComponentVersion())).To(Succeed())
 			Expect(k8sClient.Create(ctx, newRelease("my-release"))).To(Succeed())
 			Expect(k8sClient.Create(ctx, newTarget("test-leak"))).To(Succeed())
 
@@ -268,7 +268,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			}
 			Expect(k8sClient.Create(ctx, sourceRegistry)).To(Succeed())
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-			Expect(k8sClient.Create(ctx, newComponentVersion("my-cv"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newComponentVersion())).To(Succeed())
 			Expect(k8sClient.Create(ctx, newRelease("my-release"))).To(Succeed())
 			Expect(k8sClient.Create(ctx, newTarget("test-own-ns"))).To(Succeed())
 
@@ -307,7 +307,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			renderRegistry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, renderRegistry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -347,7 +347,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -375,7 +375,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -474,7 +474,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			Expect(k8sClient.Create(ctx, rb1)).To(Succeed())
 			Expect(k8sClient.Create(ctx, rb2)).To(Succeed())
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -509,7 +509,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			renderRegistry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, renderRegistry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -562,7 +562,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			renderRegistry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, renderRegistry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -610,7 +610,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			renderRegistry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, renderRegistry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("my-release")
@@ -655,7 +655,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			}
 			Expect(k8sClient.Create(ctx, sourceRegistry)).To(Succeed())
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-			Expect(k8sClient.Create(ctx, newComponentVersion("my-cv"))).To(Succeed())
+			Expect(k8sClient.Create(ctx, newComponentVersion())).To(Succeed())
 			Expect(k8sClient.Create(ctx, newRelease("my-release"))).To(Succeed())
 			Expect(k8sClient.Create(ctx, newTarget("test-rotate"))).To(Succeed())
 
@@ -712,7 +712,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			_ = k8sClient.Create(ctx, cv)
 
 			rel1 := newRelease("rel-cleanup-1")
@@ -784,7 +784,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			_ = k8sClient.Create(ctx, cv)
 
 			rel1 := newRelease("rel-rebind-del-1")
@@ -864,7 +864,7 @@ var _ = Describe("TargetController", Ordered, func() {
 		// bindAndRender binds one release to a new Target and lets its first bootstrap succeed.
 		bindAndRender := func(target *solarv1alpha1.Target, bindingName, releaseName string) *solarv1alpha1.ReleaseBinding {
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+			_ = k8sClient.Create(ctx, newComponentVersion())
 			rel := newRelease(releaseName)
 			rel.Spec.UniqueName = releaseName + "-component"
 			ExpectWithOffset(1, k8sClient.Create(ctx, rel)).To(Succeed())
@@ -965,7 +965,7 @@ var _ = Describe("TargetController", Ordered, func() {
 		// setupBootstrap binds one release to a new Target and succeeds its release RenderTask.
 		setupBootstrap := func(name string) (*solarv1alpha1.Target, *solarv1alpha1.ReleaseBinding) {
 			_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-			_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+			_ = k8sClient.Create(ctx, newComponentVersion())
 
 			rel := newRelease("rel-" + name)
 			rel.Spec.UniqueName = "component-" + name
@@ -1088,7 +1088,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			relHigh := newRelease("rel-resolver-high")
@@ -1137,7 +1137,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			relA := newRelease("rel-tiebreak-a")
@@ -1184,7 +1184,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			// istio: high priority, carries the "service-mesh" label
@@ -1237,7 +1237,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("rel-no-conflict")
@@ -1299,7 +1299,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			setup := func(targetName string, relNames ...string) {
 				GinkgoHelper()
 				_ = k8sClient.Create(ctx, newRegistry("test-registry"))
-				_ = k8sClient.Create(ctx, newComponentVersion("my-cv"))
+				_ = k8sClient.Create(ctx, newComponentVersion())
 				for _, relName := range relNames {
 					rel := newRelease(relName)
 					rel.Spec.UniqueName = relName
@@ -1507,7 +1507,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("rel-art-binding")
@@ -1553,7 +1553,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			reg := newRegistry("test-registry-ref")
 			Expect(k8sClient.Create(ctx, reg)).To(Succeed())
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 
 			rel := newRelease("rel-registryref")
@@ -1626,7 +1626,7 @@ var _ = Describe("TargetController", Ordered, func() {
 			registry := newRegistry("test-registry")
 			_ = k8sClient.Create(ctx, registry)
 
-			cv := newComponentVersion("my-cv")
+			cv := newComponentVersion()
 			_ = k8sClient.Create(ctx, cv)
 
 			rel := newRelease("rel-bind-del")

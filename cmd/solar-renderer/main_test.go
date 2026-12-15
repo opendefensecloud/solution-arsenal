@@ -342,10 +342,10 @@ var _ = Describe("solar-renderer command", func() {
 	Describe("signing mode", func() {
 		// signingConfig returns a release config wired to a freshly generated
 		// cosign keypair.
-		signingConfig := func(pass string) solarv1alpha1.RendererConfig {
+		signingConfig := func() solarv1alpha1.RendererConfig {
 			GinkgoHelper()
 
-			keys, err := cosign.GenerateKeyPair(func(bool) ([]byte, error) { return []byte(pass), nil })
+			keys, err := cosign.GenerateKeyPair(func(bool) ([]byte, error) { return []byte("passw0rd"), nil })
 			Expect(err).NotTo(HaveOccurred())
 
 			keyPath := filepath.Join(GinkgoT().TempDir(), "cosign.key")
@@ -417,7 +417,7 @@ var _ = Describe("solar-renderer command", func() {
 		}
 
 		It("signs the artifact after pushing it", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
 
@@ -431,7 +431,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("signs through the docker config directory", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
 			// DefaultKeychain reads $HOME/.docker/config.json first, so a
@@ -450,7 +450,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("fails when the signing key is missing", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			cfg.Signing.KeyPath = filepath.Join(GinkgoT().TempDir(), "absent.key")
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
@@ -461,7 +461,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("pushes nothing when the signing key is invalid", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			Expect(os.WriteFile(cfg.Signing.KeyPath, []byte("not a pem encoded key"), 0o600)).To(Succeed())
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
@@ -478,7 +478,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("fails when the key password is wrong", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "not-the-password")
 
@@ -488,7 +488,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("skips an artifact already signed with the same key", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
 
@@ -505,7 +505,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("re-renders an existing artifact that carries no signature from this key", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
 
@@ -517,7 +517,7 @@ var _ = Describe("solar-renderer command", func() {
 			// A second target signs with its own key, so the existing-chart
 			// early return must not apply, otherwise that target never gets a
 			// signature it can verify.
-			second := signingConfig("passw0rd")
+			second := signingConfig()
 			rewriteConfig(second)
 
 			output, err := runRenderer(chartRef)
@@ -537,7 +537,7 @@ var _ = Describe("solar-renderer command", func() {
 		}
 
 		It("pushes nothing when the key is not the one the task was created for", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			cfg.Signing.KeyID = "stale"
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
@@ -549,7 +549,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("refuses to skip an existing chart signed by a key the task was not created for", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")
 
@@ -569,7 +569,7 @@ var _ = Describe("solar-renderer command", func() {
 		})
 
 		It("fails when signing is configured without a key ID", func() {
-			cfg := signingConfig("passw0rd")
+			cfg := signingConfig()
 			cfg.Signing.KeyID = ""
 			writeToTmpConfig(cfg)
 			GinkgoT().Setenv("COSIGN_PASSWORD", "passw0rd")

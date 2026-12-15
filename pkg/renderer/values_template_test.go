@@ -226,13 +226,13 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 		}
 	})
 
-	newConfig := func(chartResource, pullSecret string) solarv1alpha1.ReleaseConfig {
+	newConfig := func(chartResource string) solarv1alpha1.ReleaseConfig {
 		return solarv1alpha1.ReleaseConfig{
 			Input: solarv1alpha1.ReleaseInput{
 				Resources: map[string]solarv1alpha1.ResolvedResourceAccess{
 					"nginx-image": {
 						Repository:     "ghcr.io/linuxserver/nginx",
-						PullSecretName: pullSecret,
+						PullSecretName: "regcred",
 					},
 				},
 				Entrypoint: solarv1alpha1.Entrypoint{
@@ -244,7 +244,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 	}
 
 	It("resolves the component's resources into fully qualified images", func() {
-		rendered, err := renderValuesFrom(GinkgoT().Context(), repo, desc, newConfig(demoChart, "regcred"))
+		rendered, err := renderValuesFrom(GinkgoT().Context(), repo, desc, newConfig(demoChart))
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(rendered).To(ContainSubstring("nginx"))
@@ -253,7 +253,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 	})
 
 	It("returns empty when no template is labelled for the entrypoint chart", func() {
-		rendered, err := renderValuesFrom(GinkgoT().Context(), repo, desc, newConfig("not-a-chart-resource", "regcred"))
+		rendered, err := renderValuesFrom(GinkgoT().Context(), repo, desc, newConfig("not-a-chart-resource"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rendered).To(BeEmpty())
 	})
@@ -273,7 +273,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 		})
 
 		pinned := func(d string) solarv1alpha1.ReleaseConfig {
-			cfg := newConfig(demoChart, "regcred")
+			cfg := newConfig(demoChart)
 			cfg.Input.Component.Ref = baseRef + "@" + d
 
 			return cfg
@@ -293,7 +293,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 			Expect(crane.Tag(fmt.Sprintf("%s/test/component-descriptors/%s:%s", serverURL.Host, demoComponent, demoVersion),
 				demoVersion+".build-abc", crane.Insecure)).To(Succeed())
 
-			cfg := newConfig(demoChart, "regcred")
+			cfg := newConfig(demoChart)
 			cfg.Input.Component.Ref = fmt.Sprintf("http://%s/test//%s:%s+abc@%s", serverURL.Host, demoComponent, demoVersion, descriptorDigest)
 
 			rendered, err := renderValuesTemplate(GinkgoT().Context(), cfg, nil)
@@ -322,7 +322,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 
 			pinnedDesc, err := repo.GetComponentVersion(GinkgoT().Context(), demoComponent, demoVersion)
 			Expect(err).NotTo(HaveOccurred())
-			rendered, err := renderValuesFrom(GinkgoT().Context(), repo, pinnedDesc, newConfig(demoChart, "regcred"))
+			rendered, err := renderValuesFrom(GinkgoT().Context(), repo, pinnedDesc, newConfig(demoChart))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(rendered).To(ContainSubstring("nginx"))
 		})
@@ -344,7 +344,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 				Expect(crane.Tag(descRepo+"@"+descriptorDigest, demoVersion, crane.Insecure)).To(Succeed())
 			})
 
-			rendered, err := renderValuesFrom(GinkgoT().Context(), repo, pinnedDesc, newConfig(demoChart, "regcred"))
+			rendered, err := renderValuesFrom(GinkgoT().Context(), repo, pinnedDesc, newConfig(demoChart))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(rendered).To(ContainSubstring("nginx"))
 		})
@@ -370,7 +370,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 
 		It("renders a descriptor stored as an OCI index pinned to the index digest", func() {
 			_, ref := pushIndex()
-			cfg := newConfig(demoChart, "regcred")
+			cfg := newConfig(demoChart)
 			cfg.Input.Component.Ref = ref
 
 			rendered, err := renderValuesTemplate(GinkgoT().Context(), cfg, nil)
@@ -381,7 +381,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 		It("accepts a tag pointing directly to the recorded index's first manifest", func() {
 			descRepo, ref := pushIndex()
 			Expect(crane.Tag(descRepo+"@"+descriptorDigest, demoVersion+".build-idx", crane.Insecure)).To(Succeed())
-			cfg := newConfig(demoChart, "regcred")
+			cfg := newConfig(demoChart)
 			cfg.Input.Component.Ref = ref
 
 			rendered, err := renderValuesTemplate(GinkgoT().Context(), cfg, nil)
@@ -398,7 +398,7 @@ var _ = Describe("renderValuesFrom against a transferred component", Ordered, fu
 			other := mutate.Annotations(desc, map[string]string{"overwritten": "true"}).(v1.Image)
 			Expect(crane.Push(other, descRepo+":"+demoVersion+".build-idx", crane.Insecure)).To(Succeed())
 
-			cfg := newConfig(demoChart, "regcred")
+			cfg := newConfig(demoChart)
 			cfg.Input.Component.Ref = ref
 
 			_, err = renderValuesTemplate(GinkgoT().Context(), cfg, nil)
