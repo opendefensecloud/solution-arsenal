@@ -2722,8 +2722,9 @@ var _ = Describe("solar", Ordered, func() {
 				By("dropping the old public key")
 				replaceSecret(publicKeySecret, "--from-file=cosign-new.pub="+newPub)
 
-				// Flux does not verify an unchanged revision again when only the Secret
-				// changes. A spec change bumps the generation and forces it. The inner
+				// Flux 2.10 and later verify an unchanged revision again when the Secret
+				// changes, earlier versions only on a spec change. Bumping the generation
+				// forces it on either, and lets the check wait for it. The inner
 				// source belongs to the bootstrap HelmRelease, whose drift correction
 				// may undo the patch; that bumps the generation again, so the check
 				// still converges.

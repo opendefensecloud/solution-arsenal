@@ -1,5 +1,6 @@
 ---
 title: Setting up the solar-agent
+weight: 30
 ---
 
 This page is for operators of a SolAr installation. It covers how to switch on

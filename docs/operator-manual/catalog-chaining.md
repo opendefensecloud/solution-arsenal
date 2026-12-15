@@ -1,5 +1,6 @@
 ---
 title: Catalog Chaining
+weight: 60
 ---
 
 > **⚠️ Disclaimer**
