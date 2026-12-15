@@ -63,19 +63,17 @@ kubectl get renderartifacts -n <target-namespace> \
       same version any one of them. Such tags are versions above
       `v0.0.<bootstrapVersion>` and other spellings of it, such as
       `0.0.<bootstrapVersion>` or `v0.0.<bootstrapVersion>_<anything>` (a
-      Helm chart tag writes the `+` of SemVer build metadata as `_`). Compare
-      the digest of each with SolAr's, with the second command and that tag.
-      Delete those whose digest differs, and Flux moves to SolAr's chart by
-      itself:
+      Helm chart tag writes the `+` of SemVer build metadata as `_`). Delete
+      them, and Flux moves to SolAr's chart by itself:
 
       ```sh
       curl -u <user>:<password> -X DELETE https://<registry>/v2/<target-namespace>/bootstrap-<target>/manifests/<tag>
       ```
 
       Some registries delete a manifest only by its digest, not by its tag.
-      There, deleting a tag with SolAr's digest would delete SolAr's chart as
-      well. Leave such a tag: it is SolAr's chart under another name and
-      verifies with the new key.
+      There, deleting a tag that has SolAr's digest deletes SolAr's chart as
+      well. Swap the private key once more then, as for a differing digest
+      below.
 
     - **The digest differs:** `v0.0.<bootstrapVersion>` was overwritten, and
       SolAr does not push it again. Save the digests again, to a second file
