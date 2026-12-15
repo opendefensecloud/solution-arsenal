@@ -11,12 +11,14 @@ meantime. It builds on [Signing rendered charts](./signing.md).
 If the private key may have leaked, stop trusting it at once instead of
 waiting for the new charts.
 
-If the render registry's write credentials may have leaked as well, rotate
-them first, or whoever has them can push a forged chart again after you clean
-up. SolAr pushes with the same credentials, so don't only revoke them: create
-new ones, put them into the Secret named by the Registry's `solarSecretRef`,
-and into the target clusters' pull Secrets if they pull with the same
-credentials, and then revoke the old ones.
+If the render registry's write credentials may have leaked as well, rotate them
+too, but after step 2: the target cluster trusts the leaked key until then, and
+rotating credentials across clusters takes time. Rotate them before you delete
+any tags in step 3, or whoever has them can push such tags again, which keeps
+Flux on its last chart. SolAr pushes with the same credentials, so don't only
+revoke them: create new ones, put them into the Secret named by the Registry's
+`solarSecretRef`, and into the target clusters' pull Secrets if they pull with
+the same credentials, and then revoke the old ones.
 
 Save the digests SolAr has recorded so far before step 1. Step 4 needs them,
 and SolAr deletes the RenderArtifacts of the old charts once the new ones are
@@ -61,14 +63,19 @@ kubectl get renderartifacts -n <target-namespace> \
       same version any one of them. Such tags are versions above
       `v0.0.<bootstrapVersion>` and other spellings of it, such as
       `0.0.<bootstrapVersion>` or `v0.0.<bootstrapVersion>_<anything>` (a
-      Helm chart tag writes the `+` of SemVer build metadata as `_`). Delete
-      them, and Flux moves to SolAr's chart by itself:
+      Helm chart tag writes the `+` of SemVer build metadata as `_`). Compare
+      the digest of each with SolAr's, with the second command and that tag.
+      Delete those whose digest differs, and Flux moves to SolAr's chart by
+      itself:
 
       ```sh
       curl -u <user>:<password> -X DELETE https://<registry>/v2/<target-namespace>/bootstrap-<target>/manifests/<tag>
       ```
 
       Some registries delete a manifest only by its digest, not by its tag.
+      There, deleting a tag with SolAr's digest would delete SolAr's chart as
+      well. Leave such a tag: it is SolAr's chart under another name and
+      verifies with the new key.
 
     - **The digest differs:** `v0.0.<bootstrapVersion>` was overwritten, and
       SolAr does not push it again. Save the digests again, to a second file
