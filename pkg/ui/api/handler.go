@@ -596,7 +596,10 @@ func (h *Handler) HandleSSE() http.HandlerFunc {
 		for {
 			select {
 			case evt := <-events:
-				b, _ := json.Marshal(evt)
+				b, err := json.Marshal(evt)
+				if err != nil {
+					continue
+				}
 				fmt.Fprintf(w, "data: %s\n\n", b)
 				flusher.Flush()
 			case <-r.Context().Done():

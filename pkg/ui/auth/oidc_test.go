@@ -52,7 +52,7 @@ func fakeIDP(clientID, userClaims string) *httptest.Server {
 	var srv *httptest.Server
 
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"issuer":                 srv.URL,
 			"authorization_endpoint": srv.URL + "/auth",
 			"token_endpoint":         srv.URL + "/token",
@@ -60,7 +60,7 @@ func fakeIDP(clientID, userClaims string) *httptest.Server {
 		})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+		writeJSON(w, map[string]any{"keys": []map[string]string{{
 			"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig",
 			"n": b64(key.PublicKey.N.Bytes()),
 			"e": b64(big.NewInt(int64(key.PublicKey.E)).Bytes()),
@@ -80,7 +80,7 @@ func fakeIDP(clientID, userClaims string) *httptest.Server {
 		idToken := header + "." + payload + "." + b64(sig)
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"access_token": "at", "token_type": "Bearer", "expires_in": 3600, "id_token": idToken,
 		})
 	})
@@ -90,13 +90,19 @@ func fakeIDP(clientID, userClaims string) *httptest.Server {
 	return srv
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
 // fakeIssuer serves a minimal, self-consistent OIDC discovery document so
 // oidc.NewProvider succeeds without a real IdP.
 func fakeIssuer() *httptest.Server {
 	mux := http.NewServeMux()
 	var srv *httptest.Server
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"issuer":                 srv.URL,
 			"authorization_endpoint": srv.URL + "/auth",
 			"token_endpoint":         srv.URL + "/token",
