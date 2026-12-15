@@ -1,5 +1,6 @@
 ---
 title: Releases
+weight: 70
 ---
 
 You can find the most recent version in the [GitHub Releases](https://github.com/opendefensecloud/solution-arsenal/releases).

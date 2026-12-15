@@ -1,5 +1,6 @@
 ---
 title: Responding to a compromised signing key
+weight: 50
 ---
 
 This page is for operators of a SolAr installation. It covers what to do when

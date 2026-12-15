@@ -1,5 +1,6 @@
 ---
 title: Signing rendered charts
+weight: 40
 ---
 
 This page is for operators of a SolAr installation, more precisely for whoever
