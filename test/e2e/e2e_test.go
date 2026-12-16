@@ -2776,7 +2776,6 @@ var _ = Describe("solar", Ordered, func() {
 				oldRelease, oldBootstrap := renderedRefs(signTarget1)
 				otherRelease, otherBootstrap := renderedRefs(signTarget2)
 				version := bootstrapVersion(Default)
-				innerRevision := innerSource(".status.artifact.revision")
 				_, oldReleaseTag := splitRef(oldRelease)
 				oldKeySuffix := oldReleaseTag[strings.LastIndex(oldReleaseTag, "-"):]
 				nextBootstrapTag := fmt.Sprintf("v0.0.%d", version+1)
@@ -2856,8 +2855,17 @@ var _ = Describe("solar", Ordered, func() {
 					g.Expect(err).NotTo(HaveOccurred())
 					g.Expect(output).To(HavePrefix("True/" + nextBootstrapTag + "@"))
 				}, "5m", "5s").Should(Succeed())
+				// The inner source still reports the old artifact as verified until the
+				// HelmRelease upgrades to the new bootstrap chart, so wait for its revision.
+				_, newReleaseTag := splitRef(newRelease)
+				Eventually(func(g Gomega) {
+					requestReconcile(g, verifyFlux)
+					output, err := run(exec.Command(kubectlBinary, "get", "ocirepositories.source.toolkit.fluxcd.io",
+						"-n", testns, "-l", innerSelector, "-o", "jsonpath={.items[*].status.artifact.revision}"))
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(strings.TrimSpace(output)).To(HavePrefix(newReleaseTag + "@"))
+				}, "5m", "5s").Should(Succeed())
 				expectInnerSource("True")
-				Expect(innerSource(".status.artifact.revision")).NotTo(Equal(innerRevision))
 
 				By("dropping the old public key")
 				replaceSecret(publicKeySecret, "--from-file=cosign-new.pub="+newPub)
