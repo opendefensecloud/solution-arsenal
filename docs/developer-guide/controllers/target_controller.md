@@ -273,9 +273,7 @@ sequenceDiagram
     TargetCtrl->>K8s: List owned RenderBindings
     TargetCtrl->>K8s: Delete all owned RenderBindings
     Note over K8s: RenderArtifact controller GCs any now-unreferenced artifacts
-    TargetCtrl->>K8s: List active Targets + RegistryBindings referencing Registry
-    alt no other active referencers
-    end
+    TargetCtrl->>K8s: Delete all ReleaseBindings referencing the Target
     TargetCtrl->>K8s: Remove target-finalizer
     Note over K8s: Target is garbage-collected
 ```
