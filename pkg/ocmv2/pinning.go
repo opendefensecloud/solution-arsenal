@@ -90,7 +90,7 @@ func (r *Repository) PinComponentVersion(ctx context.Context, name, version, wan
 	if err != nil {
 		return fmt.Errorf("failed to parse component descriptor reference: %w", err)
 	}
-	ref.Reference.Reference = got.Digest.String()
+	ref.Tag, ref.Digest = "", got.Digest.String()
 	r.pinnedResolver.pin(name, version, ref.Reference.String())
 
 	return nil

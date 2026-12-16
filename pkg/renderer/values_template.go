@@ -9,9 +9,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/open-component-model/community/ocm-kit/compver"
 	"github.com/open-component-model/community/ocm-kit/helmvalues"
 	descruntime "ocm.software/open-component-model/bindings/go/descriptor/runtime"
+	"ocm.software/open-component-model/bindings/go/oci/compref"
+	ocirepo "ocm.software/open-component-model/bindings/go/oci/spec/repository/v1/oci"
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 	"go.opendefense.cloud/solar/pkg/ociregistry"
@@ -48,24 +49,29 @@ func renderValuesTemplate(ctx context.Context, cfg solarv1alpha1.ReleaseConfig, 
 		return "", fmt.Errorf("component reference %s has an empty digest", cfg.Input.Component.Ref)
 	}
 
-	cvr, err := compver.SplitRef(ref)
+	cvr, err := compref.Parse(ref)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse component reference: %w", err)
 	}
+	spec, ok := cvr.Repository.(*ocirepo.Repository)
+	if !ok || cvr.Component == "" || cvr.Version == "" {
+		return "", fmt.Errorf("invalid component version reference %s: expected [<protocol>://]<host>/<namespace>//<component-name>:<version>", ref)
+	}
+	baseURL := spec.BaseUrl + "/" + spec.SubPath
 
-	repo, err := ocmv2.OpenRepository(cvr.BaseURL(), ocmCredentials(creds))
+	repo, err := ocmv2.OpenRepository(baseURL, ocmCredentials(creds))
 	if err != nil {
-		return "", fmt.Errorf("failed to open repository %s: %w", cvr.BaseURL(), err)
+		return "", fmt.Errorf("failed to open repository %s: %w", baseURL, err)
 	}
 	defer func() { _ = repo.Close() }()
 
 	if wantDigest != "" {
-		if err := repo.PinComponentVersion(ctx, cvr.ComponentName, cvr.Version, wantDigest); err != nil {
+		if err := repo.PinComponentVersion(ctx, cvr.Component, cvr.Version, wantDigest); err != nil {
 			return "", err
 		}
 	}
 
-	desc, err := repo.GetComponentVersion(ctx, cvr.ComponentName, cvr.Version)
+	desc, err := repo.GetComponentVersion(ctx, cvr.Component, cvr.Version)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve component version %s: %w", cfg.Input.Component.Ref, err)
 	}
