@@ -39,6 +39,12 @@ Resolve that provider's own requirements the same way and reject cycles using a 
 
 ![Solar OCM Contracts Control Flow](./img/021-solar-ocm-contracts-flow.png)
 
+### Resolve and suggest only
+
+Alternatively a first iteration of the component-contract integration could only inform the users about the requirements:
+
+![Solar OCM Contracts Suggestions](./img/021-solar-ocm-contracts-suggestions.png)
+
 ### Example
 
 Bind `Release/my-app` to `Target/edge-1` in namespace `default`.
@@ -81,19 +87,17 @@ allows resolution of contracts via ocm-kit libraries (`Probe` interface).
 Resolution should consider recursive dependencies and fail if dependencies
 cannot be resolved or a cyclic dependendy was detected.
 
-If multiple matching Providers are found Solar should try to parse the
-ComponentVersion's Tag as semver and choose the latest one. Fail when no
-deterministic candidate can be chosen.
+Resolution Results will be stored as a suggestion, no additional
+ReleaseBindings get created yet.
 
 In the first iteration the resolution algorithm should **not** consider
 Releases in namespaces other than the target's namespace. For this we first
 want to implement the suggested improvements to ReleaseBinding and
 ReferenceGrant APIs (see headings above).
 
-component-contracts should be introduced as an alpha/unstable feature at first.
-
 ## Consequences
 
 Open Topics:
 - **`dependsOn`** This ADR suggests adding only ReleaseBindings for matches. Ordering Releases / ReleaseBindings is not defined at the time of writing this ADR.
 - **Upgrades** How does Solar handle a new Version of a dependency becoming available? Should there be a schedule for contract resolutions?
+- **Automatically Bind Dependencies**
