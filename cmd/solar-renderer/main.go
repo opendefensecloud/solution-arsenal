@@ -221,7 +221,7 @@ func buildPushOptions() renderer.PushOptions {
 
 	// Use basic auth if we have both credentials, otherwise use credentials file
 	if username != "" && password != "" {
-		clientOpts = append(clientOpts, registry.ClientOptBasicAuth(username, password))
+		clientOpts = append(clientOpts, registry.ClientOptBasicAuthAllHosts(username, password))
 	} else {
 		clientOpts = append(clientOpts, registry.ClientOptCredentialsFile(dockerconfig))
 	}
