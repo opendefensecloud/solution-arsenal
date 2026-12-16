@@ -173,7 +173,7 @@ var _ = Describe("PushChart", func() {
 			opts := PushOptions{
 				Reference: referenceURL,
 				ClientOptions: []registry.ClientOption{
-					registry.ClientOptBasicAuth("testuser", "testpass"),
+					registry.ClientOptBasicAuthAllHosts("testuser", "testpass"),
 					registry.ClientOptPlainHTTP(),
 				},
 			}
