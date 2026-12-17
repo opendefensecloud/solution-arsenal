@@ -733,6 +733,67 @@ var _ = Describe("solar", Ordered, func() {
 			}).Should(Succeed())
 		})
 
+		It("should garbage-collect a deleted Profile's ReleaseBindings", func() {
+			// The Profile matches no Target and the binding names none, so nothing is rendered.
+			// The owner reference is not a controller reference, so the Profile controller
+			// leaves the binding alone and only the garbage collector can delete it.
+			const profile, binding = "gc-probe", "gc-probe-binding"
+			DeferCleanup(func() {
+				_, _ = run(exec.Command(kubectlBinary, "delete", "-n", testns, "--ignore-not-found",
+					"profile/"+profile, "releasebinding/"+binding))
+			})
+
+			By("creating a Profile that matches no Target")
+			cmd := exec.Command(kubectlBinary, "apply", "-n", testns, "-f", "-")
+			cmd.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: solar.opendefense.cloud/v1alpha1
+kind: Profile
+metadata:
+  name: %s
+spec:
+  releaseRef:
+    name: gc-probe-release
+  targetSelector:
+    matchLabels:
+      e2e: gc-probe
+`, profile))
+			_, err := run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+
+			uid, err := run(exec.Command(kubectlBinary, "get", "profile", profile, "-n", testns, "-o", "jsonpath={.metadata.uid}"))
+			Expect(err).NotTo(HaveOccurred())
+
+			By("creating a ReleaseBinding owned by the Profile")
+			cmd = exec.Command(kubectlBinary, "apply", "-n", testns, "-f", "-")
+			cmd.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: solar.opendefense.cloud/v1alpha1
+kind: ReleaseBinding
+metadata:
+  name: %s
+  ownerReferences:
+  - apiVersion: solar.opendefense.cloud/v1alpha1
+    kind: Profile
+    name: %s
+    uid: %s
+spec:
+  releaseRef:
+    name: gc-probe-release
+  targetRef:
+    name: gc-probe-target
+`, binding, profile, uid))
+			_, err = run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+
+			By("deleting the Profile")
+			_, err = run(exec.Command(kubectlBinary, "delete", "profile", profile, "-n", testns, "--wait=true", "--timeout=1m"))
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the garbage collector deleted the ReleaseBinding")
+			Eventually(func(g Gomega) {
+				output, err := run(exec.Command(kubectlBinary, "get", "releasebinding", binding, "-n", testns, "--ignore-not-found", "-o", "name"))
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(BeEmpty())
+			}).Should(Succeed())
+		})
+
 		It("should match a Target in another namespace via ReferenceGrant", func() {
 			By("creating a secondary namespace to host the cross-namespace target")
 			crossNs := fmt.Sprintf("%s-cross", testns)

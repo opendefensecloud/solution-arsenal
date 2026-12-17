@@ -40,35 +40,6 @@ flowchart TD
     RB2 -->|binds Target B to| Rel
 ```
 
-## Finalizers
-
-| Finalizer | On resource | Purpose |
-|---|---|---|
-| `solar.opendefense.cloud/profile-finalizer` | Profile | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-
-On deletion, the controller:
-
-1. Explicitly deletes any owned ReleaseBindings that have not yet been deleted.
-2. Blocks (returns without removing finalizers) until every owned ReleaseBinding is fully gone from the API. The `Owns()` watch re-triggers the reconcile as each binding is removed.
-3. Removes `solar.opendefense.cloud/profile-finalizer` from the Profile, allowing it to be garbage-collected.
-
-The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists. The Profile controller does not handle that itself, see [Deletion protection](../deletion-protection.md).
-
-### Operational risk: Profile stuck in Terminating
-
-Because the Profile controller explicitly waits for every owned ReleaseBinding to be fully removed from the API before proceeding, a permanently stuck ReleaseBinding will block Profile deletion indefinitely. This can happen if the ReleaseBinding controller has a bug that prevents it from removing `solar.opendefense.cloud/releasebinding-finalizer` from a binding that has already been marked for deletion.
-
-There is no automatic timeout or retry limit — the `Owns()` watch only re-triggers the Profile reconcile when a binding *changes*, so a binding that never changes will leave the Profile waiting forever with no further events.
-
-**Escape hatch:** manually remove the stuck finalizer with kubectl:
-
-```bash
-kubectl patch releasebinding <name> -n <namespace> \
-  -p '{"metadata":{"finalizers":[]}}' --type=merge
-```
-
-This unblocks the Profile controller on the next reconcile triggered by the binding's deletion.
-
 ## Resource Owner References
 
 ```mermaid
@@ -86,7 +57,7 @@ flowchart LR
     P -->|owns| RB2
 ```
 
-ReleaseBindings are created with an owner reference to the Profile. Kubernetes garbage-collects them automatically when the Profile is deleted.
+ReleaseBindings are created with a controller owner reference to the Profile, through which the garbage collector deletes them with the Profile.
 
 ## Status Fields
 
@@ -118,21 +89,27 @@ Names are truncated to 57 characters before the suffix to stay within the 63-cha
 
 > **Warning:** Deleting a Profile is a destructive, cascading operation.
 
-The Profile controller explicitly deletes all owned ReleaseBindings as part of its deletion path. There is no grace period or confirmation step.
+The Profile has no finalizer. Its ReleaseBindings carry a controller owner reference to it, so the Kubernetes garbage collector deletes them once the Profile is gone. The bindings may outlive the Profile for a moment.
+
+The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists, also while the binding waits for the garbage collector. See [Deletion protection](../deletion-protection.md).
+
+The garbage collector deletes all owned ReleaseBindings, which undeploys their Release from every matched Target. There is no grace period or confirmation step.
 
 To remove a Profile without triggering undeployment, first remove or relabel all matching Targets so the Profile controller reconciles and removes the ReleaseBindings itself, then delete the Profile once it has no owned bindings.
+
+`kubectl delete profile <name> --cascade=orphan` keeps the bindings: the garbage collector removes their owner reference instead of deleting them. They stay deployed and no longer belong to any Profile, so they are neither updated nor deleted by the Profile controller anymore, also not by a new Profile with the same name. Such a Profile creates its own bindings next to them; the Target controller deploys each Release once and reports the second binding as filtered (see [Deduplication by priority](../adrs/004-Unique-Release-Name.md#deduplication-by-priority)). Delete the orphaned bindings by hand once they are no longer needed.
 
 ## Relationship to Other Controllers
 
 ```mermaid
 flowchart LR
-    ProfileCtrl[Profile Controller] -->|creates / deletes| ReleaseBinding
+    ProfileCtrl[Profile Controller] -->|creates / updates / deletes| ReleaseBinding
     ReleaseBinding -->|triggers| TargetCtrl[Target Controller]
     TargetCtrl -->|creates| RenderTask
 ```
 
 Deleting a Profile cascades into:
 
-1. Profile controller explicitly deletes all owned ReleaseBindings and waits for them to be fully removed.
+1. The garbage collector deletes all owned ReleaseBindings.
 2. Target controller notices the missing bindings and stops managing the corresponding RenderTasks.
 

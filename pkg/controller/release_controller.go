@@ -6,7 +6,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -53,13 +52,11 @@ type ReleaseReconciler struct {
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases/status,verbs=get;update;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases/finalizers,verbs=update
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=componentversions,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=referencegrants,verbs=get;list;watch
 //+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// Reconcile validates the Release by resolving its ComponentVersion reference and
-// manages deletion-protection finalizers on that ComponentVersion.
+// Reconcile validates the Release by resolving its ComponentVersion reference.
 func (r *ReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 	ctrlResult := ctrl.Result{}
@@ -80,36 +77,8 @@ func (r *ReleaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrlResult, fmt.Errorf("failed to get Release: %w", err)
 	}
 
-	// Handle deletion.
 	if !res.DeletionTimestamp.IsZero() {
-		if slices.Contains(res.Finalizers, releaseFinalizer) {
-			latest := &solarv1alpha1.Release{}
-			if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-				return ctrlResult, fmt.Errorf("failed to get latest Release for finalizer removal: %w", err)
-			}
-			original := latest.DeepCopy()
-			latest.Finalizers = slices.DeleteFunc(latest.Finalizers, func(s string) bool { return s == releaseFinalizer })
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrlResult, fmt.Errorf("failed to remove finalizer from Release: %w", err)
-			}
-		}
-
 		return ctrlResult, nil
-	}
-
-	// Ensure self-finalizer exists before any other work.
-	if !slices.Contains(res.Finalizers, releaseFinalizer) {
-		latest := &solarv1alpha1.Release{}
-		if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-			return ctrlResult, fmt.Errorf("failed to get latest Release for finalizer addition: %w", err)
-		}
-		if !slices.Contains(latest.Finalizers, releaseFinalizer) {
-			original := latest.DeepCopy()
-			latest.Finalizers = append(latest.Finalizers, releaseFinalizer)
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrlResult, fmt.Errorf("failed to add finalizer to Release: %w", err)
-			}
-		}
 	}
 
 	cvNamespace := res.Namespace
