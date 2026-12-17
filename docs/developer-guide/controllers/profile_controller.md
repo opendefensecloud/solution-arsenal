@@ -93,7 +93,7 @@ The Profile has no finalizer. Its ReleaseBindings carry a controller owner refer
 
 The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists, also while the binding waits for the garbage collector. See [Deletion protection](../deletion-protection.md).
 
-The garbage collector deletes all owned ReleaseBindings, which undeploys their Release from every matched Target. There is no grace period or confirmation step.
+The garbage collector deletes all owned ReleaseBindings. There is no grace period or confirmation step. Each matched Target then undeploys the Release, except when it was the Target's last binding and the Target does not set `pruneWhenUnbound`: such a Target keeps its releases running (see [Target controller](target_controller.md)).
 
 To remove a Profile without triggering undeployment, first remove or relabel all matching Targets so the Profile controller reconciles and removes the ReleaseBindings itself, then delete the Profile once it has no owned bindings.
 
