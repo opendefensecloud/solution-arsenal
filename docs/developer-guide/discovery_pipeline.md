@@ -217,7 +217,7 @@ sequenceDiagram
     Writer->>K8s: List CVs (fieldSelector: spec.digest=sha256:abc123…)
     K8s-->>Writer: [ocm-demo-0-1-0]
     Writer->>K8s: Patch annotation availability-recheck=<timestamp>
-    Note over K8s: ComponentVersion controller re-checks the manifest;<br/>Available goes Unknown, then False after the grace period
+    Note over K8s: ComponentVersion controller re-checks the manifest,<br/>Available goes Unknown, then False after the grace period
 ```
 
 ## Configuration
