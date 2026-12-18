@@ -45,13 +45,17 @@ Alternatively a first iteration of the component-contract integration could only
 
 ![Solar OCM Contracts Suggestions](./img/021-solar-ocm-contracts-suggestions.png)
 
+In that case Suggestions could also target ComponentVersions directly.
+
+![Solar OCM Contracts Suggestions ComponentVersions](./img/021-solar-ocm-contracts-suggestions-cv.png)
+
 ### Example
 
 Bind `Release/my-app` to `Target/edge-1` in namespace `default`.
 
 The app needs `cert-manager.io`/`Certificate`/`v1` and feature `cert-manager.io/controller`.
 
-If `Release/cert-manager` in namespace `default` provides both and is not already bound to `Target/edge-1`, Solar creates a binding for it on `Target/edge-1`.
+If `Release/cert-manager` in namespace `default` provides both and is not already bound to `Target/edge-1`, Solar creates a binding for it on `Target/edge-1`/ adds suggestion information to the `my-app`-binding.
 
 A provider that offers only `v1beta1` leaves the API requirement unmet.
 
