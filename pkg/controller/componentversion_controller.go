@@ -6,7 +6,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -38,10 +37,9 @@ const (
 	availabilityMaxConcurrentReconciles = 4
 )
 
-// ComponentVersionReconciler manages the componentVersionFinalizer on each
-// ComponentVersion so deletion is observable by other controllers. It also
-// maintains the Available condition by re-checking the backing descriptor
-// manifest every AvailabilityInterval.
+// ComponentVersionReconciler maintains the Available condition of each
+// ComponentVersion by re-checking the backing descriptor manifest every
+// AvailabilityInterval.
 type ComponentVersionReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -72,7 +70,6 @@ func (r *ComponentVersionReconciler) validate() error {
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=componentversions,verbs=get;list;watch;update;patch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=componentversions/status,verbs=get;update;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=componentversions/finalizers,verbs=update
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=registries,verbs=get;list;watch
 //+kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
@@ -94,36 +91,8 @@ func (r *ComponentVersionReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, fmt.Errorf("failed to get ComponentVersion: %w", err)
 	}
 
-	// Handle deletion: remove the self-finalizer.
 	if !cv.DeletionTimestamp.IsZero() {
-		if slices.Contains(cv.Finalizers, componentVersionFinalizer) {
-			latest := &solarv1alpha1.ComponentVersion{}
-			if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get latest ComponentVersion for finalizer removal: %w", err)
-			}
-			original := latest.DeepCopy()
-			latest.Finalizers = slices.DeleteFunc(latest.Finalizers, func(s string) bool { return s == componentVersionFinalizer })
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to remove finalizer from ComponentVersion: %w", err)
-			}
-		}
-
 		return ctrl.Result{}, nil
-	}
-
-	// Ensure self-finalizer exists.
-	if !slices.Contains(cv.Finalizers, componentVersionFinalizer) {
-		latest := &solarv1alpha1.ComponentVersion{}
-		if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get latest ComponentVersion for finalizer addition: %w", err)
-		}
-		if !slices.Contains(latest.Finalizers, componentVersionFinalizer) {
-			original := latest.DeepCopy()
-			latest.Finalizers = append(latest.Finalizers, componentVersionFinalizer)
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to add finalizer to ComponentVersion: %w", err)
-			}
-		}
 	}
 
 	return r.reconcileAvailability(ctx, cv)

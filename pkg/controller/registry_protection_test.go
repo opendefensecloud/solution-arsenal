@@ -15,7 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("RegistryBindingReconciler", Ordered, func() {
+var _ = Describe("Registry protection", Ordered, func() {
 	var (
 		validRegistry = func(name string) *solarv1alpha1.Registry {
 			return &solarv1alpha1.Registry{
@@ -40,7 +40,7 @@ var _ = Describe("RegistryBindingReconciler", Ordered, func() {
 	)
 
 	Describe("protection finalizer on Registry", func() {
-		It("adds registryBindingFinalizer to RegistryBinding and registryRefFinalizer to Registry", func() {
+		It("adds registryRefFinalizer to the referenced Registry", func() {
 			registry := validRegistry("dp-regb-registry-fin")
 			Expect(k8sClient.Create(ctx, registry)).To(Succeed())
 			DeferCleanup(func() {
@@ -58,10 +58,6 @@ var _ = Describe("RegistryBindingReconciler", Ordered, func() {
 			})
 
 			Eventually(func(g Gomega) {
-				updatedRB := &solarv1alpha1.RegistryBinding{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), updatedRB)).To(Succeed())
-				g.Expect(updatedRB.Finalizers).To(ContainElement(registryBindingFinalizer))
-
 				updatedRegistry := &solarv1alpha1.Registry{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(registry), updatedRegistry)).To(Succeed())
 				g.Expect(updatedRegistry.Finalizers).To(ContainElement(registryRefFinalizer))
@@ -91,8 +87,8 @@ var _ = Describe("RegistryBindingReconciler", Ordered, func() {
 				g.Expect(updated.DeletionTimestamp).NotTo(BeNil())
 			}, consistentlyDuration).Should(Succeed())
 
-			// Delete RegistryBinding — controller removes registryRefFinalizer from Registry,
-			// then removes registryBindingFinalizer, unblocking Registry deletion.
+			// Delete RegistryBinding — the protection controller removes registryRefFinalizer
+			// from the Registry, unblocking its deletion.
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, rb))).To(Succeed())
 
 			Eventually(func() bool {

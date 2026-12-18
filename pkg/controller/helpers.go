@@ -47,13 +47,6 @@ const (
 
 	maxK8sObjectNameLen = 253
 	maxK8sLabelValueLen = 63
-
-	// Self-finalizers: added to the referencing resource so the controller can observe deletion.
-	releaseFinalizer          = "solar.opendefense.cloud/release-finalizer"
-	profileFinalizer          = "solar.opendefense.cloud/profile-finalizer"
-	releaseBindingFinalizer   = "solar.opendefense.cloud/releasebinding-finalizer"
-	componentVersionFinalizer = "solar.opendefense.cloud/componentversion-finalizer"
-	registryBindingFinalizer  = "solar.opendefense.cloud/registrybinding-finalizer"
 )
 
 // truncateName truncates a name to maxLen characters. If truncation is needed,
