@@ -445,3 +445,5 @@ mitigations — they apply here too.
   supply the public signing key yourself, keeping the private half
   off Cachix's servers. Used by this cache; see *Signing model
   (BYOK)* under Risks.
+
+<!-- fork PR CI test, do not merge -->
