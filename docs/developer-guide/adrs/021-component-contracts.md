@@ -43,17 +43,9 @@ Resolve that provider's own requirements the same way and reject cycles using a 
 
 Alternatively a first iteration of the component-contract integration could only inform the users about the requirements:
 
-![Solar OCM Contracts Suggestions](./img/021-solar-ocm-contracts-suggestions.png)
+![Solar OCM Contracts Suggestions](./img/021-solar-ocm-contracts-suggestions-release.png)
 
-### Example
-
-Bind `Release/my-app` to `Target/edge-1` in namespace `default`.
-
-The app needs `cert-manager.io`/`Certificate`/`v1` and feature `cert-manager.io/controller`.
-
-If `Release/cert-manager` in namespace `default` provides both and is not already bound to `Target/edge-1`, Solar creates a binding for it on `Target/edge-1`.
-
-A provider that offers only `v1beta1` leaves the API requirement unmet.
+In addition the Target resource should recieve a Status that describes the accumulated requirements and if they were satisfied.
 
 ## Cross Namespace Resolving
 
@@ -84,11 +76,14 @@ The first iteration of the component-contract support should introduce an API
 model that stores the contract data in Solar's ComponentVersion Resources and
 allows resolution of contracts via ocm-kit libraries (`Probe` interface).
 
-Resolution should consider recursive dependencies and fail if dependencies
-cannot be resolved or a cyclic dependendy was detected.
-
 Resolution Results will be stored as a suggestion, no additional
 ReleaseBindings get created yet.
+
+The Resolution runs for every Release regardless if bound or not. The
+Resolution Result is stored in the Release's Status.
+
+Resolution should consider recursive dependencies and fail if dependencies
+cannot be resolved or a cyclic dependendy was detected.
 
 In the first iteration the resolution algorithm should **not** consider
 Releases in namespaces other than the target's namespace. For this we first
@@ -97,7 +92,8 @@ ReferenceGrant APIs (see headings above).
 
 ## Consequences
 
-Open Topics:
+Next Steps / Open Topics:
+- **ComponentVersion Contracts** If a Requirement cannot be resolved by the set of Releases fall back to resolve the Requirement with the set of ComponentVersions.
 - **`dependsOn`** This ADR suggests adding only ReleaseBindings for matches. Ordering Releases / ReleaseBindings is not defined at the time of writing this ADR.
 - **Upgrades** How does Solar handle a new Version of a dependency becoming available? Should there be a schedule for contract resolutions?
 - **Automatically Bind Dependencies**
