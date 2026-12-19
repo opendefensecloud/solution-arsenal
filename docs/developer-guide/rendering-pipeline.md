@@ -92,7 +92,11 @@ Each release is keyed in the bootstrap input by its **`uniqueName`** — the sam
 
 ### Bootstrap Versioning
 
-The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is a counter stored in `target.status.bootstrapVersion`. It is incremented each time the set of bound releases changes (e.g. a Profile creates a new ReleaseBinding). This ensures a new chart version is pushed to the registry whenever the bootstrap content changes. It is also incremented when the last ReleaseBinding is removed, so a version is never rendered twice (see [Removing the last ReleaseBinding](./controllers/target_controller.md#removing-the-last-releasebinding)).
+The bootstrap chart version is `v0.0.<bootstrapVersion>`, where `bootstrapVersion` is stored in `target.status.bootstrapVersion`. Each time the bootstrap content changes (e.g. a Profile creates a new ReleaseBinding) the controller picks a higher version and a new chart is pushed. It also moves on when the last ReleaseBinding is removed (see [Removing the last ReleaseBinding](./controllers/target_controller.md#removing-the-last-releasebinding)).
+
+Targets pull the highest tag, so a new version must be above every tag already in the bootstrap repository. The status alone cannot guarantee that: it is lost when the Target is deleted and created again or when SolAr's etcd is lost or restored from a backup, while the tags stay in the registry. The controller therefore lists the tags of `<namespace>/bootstrap-<target>` when it decides on a new render and takes one above the highest of them and of the status. A first render into an empty repository is `v0.0.1`; a Target re-applied after its tags went up to `v0.0.7` continues with `v0.0.8`. If the repository holds tags above the status, the Target gets a `BootstrapTagsNotOwn` warning event. While the registry cannot be listed no version is chosen: `BootstrapReady` is `False` with reason `RegistryUnavailable` and the render waits.
+
+A version is used for one render only. It is written to the status before its RenderTask is created, and when the RenderTask of the current version is gone the next render takes a new version instead of pushing to the old tag again.
 
 ## HelmRelease Hierarchy
 

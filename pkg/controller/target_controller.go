@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	ociname "github.com/google/go-containerregistry/pkg/name"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -33,6 +34,7 @@ import (
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 	solaradmission "go.opendefense.cloud/solar/pkg/admission"
 	"go.opendefense.cloud/solar/pkg/naming"
+	"go.opendefense.cloud/solar/pkg/ociregistry"
 )
 
 const (
@@ -70,8 +72,9 @@ const (
 	ReasonBindingsNotGranted          = "BindingsNotGranted"
 
 	// Reasons for ConditionTypeBootstrapReady, besides ReasonPending.
-	ReasonFailed = "Failed"
-	ReasonReady  = "Ready"
+	ReasonFailed              = "Failed"
+	ReasonRegistryUnavailable = "RegistryUnavailable"
+	ReasonReady               = "Ready"
 
 	defaultRequeueTime = 30 * time.Second
 
@@ -81,7 +84,7 @@ const (
 	defaultUnboundGracePeriod = 2 * time.Minute
 
 	// bootstrapTagFormat turns a bootstrapVersion into the chart tag of its RenderTask, and back.
-	bootstrapTagFormat = "v0.0.%d"
+	bootstrapTagFormat = bootstrapTagPrefix + "%d"
 )
 
 var ErrReleaseNotRenderedYet = errors.New("release is not rendered yet")
@@ -149,6 +152,57 @@ type TargetReconciler struct {
 	// ReleaseBindings. In memory only: a restart restarts the grace period, which
 	// delays a prune but never brings it forward.
 	unboundSince sync.Map
+
+	// ListTags overrides how the tags of a bootstrap repository are read.
+	// Defaults to ociregistry.ListTags; replaced in tests.
+	ListTags func(ctx context.Context, rawRepo string, auth authn.Authenticator, insecure bool) ([]string, error)
+}
+
+// bootstrapRepository returns the repository of the Target's bootstrap chart,
+// relative to the render registry.
+func bootstrapRepository(target *solarv1alpha1.Target) string {
+	return fmt.Sprintf("%s/bootstrap-%s", target.Namespace, target.Name)
+}
+
+// bootstrapRegistryAuth returns the credentials for reading the Target's
+// bootstrap repository. Credentials that cannot be read are an error, not an
+// anonymous request: a registry that hides a private repository behind a 404
+// would answer it with "no tags" and "no chart".
+func (r *TargetReconciler) bootstrapRegistryAuth(ctx context.Context, registry *solarv1alpha1.Registry) (authn.Authenticator, error) {
+	auth, err := registryAuth(ctx, r.Client, registry)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the credentials of registry %s: %w", registry.Name, err)
+	}
+	if auth == nil {
+		return authn.Anonymous, nil
+	}
+
+	return auth, nil
+}
+
+// listBootstrapTags returns the tags of the Target's bootstrap repository.
+func (r *TargetReconciler) listBootstrapTags(ctx context.Context, target *solarv1alpha1.Target, registry *solarv1alpha1.Registry) ([]string, error) {
+	list := r.ListTags
+	if list == nil {
+		list = ociregistry.ListTags
+	}
+
+	auth, err := r.bootstrapRegistryAuth(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+
+	rawRepo := normalizeRegistryHost(registry.Spec.Hostname) + "/" + bootstrapRepository(target)
+
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	tags, err := list(listCtx, rawRepo, auth, registry.Spec.PlainHTTP)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the tags of %s: %w", rawRepo, err)
+	}
+
+	return tags, nil
 }
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=targets,verbs=get;list;watch;create;update;patch;delete
@@ -672,13 +726,25 @@ func (r *TargetReconciler) reconcileBootstrap(ctx context.Context, target *solar
 	bootstrapVersion := target.Status.BootstrapVersion
 	bootstrapRTName := targetRenderTaskName(target.Name, bootstrapVersion)
 	bootstrapRT := &solarv1alpha1.RenderTask{}
-	err := r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT)
+	bootstrapRTKey := client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}
 
-	needsNewBootstrap := false
+	err := r.Get(ctx, bootstrapRTKey, bootstrapRT)
+	if apierrors.IsNotFound(err) {
+		// A missing RenderTask leads to a new version below. Ask the API
+		// server before believing the cache: the task of a version just
+		// written to status may not have reached it yet.
+		err = r.APIReader.Get(ctx, bootstrapRTKey, bootstrapRT)
+	}
+
+	var needsNewBootstrap bool
 
 	switch {
 	case apierrors.IsNotFound(err):
-		// No RenderTask for the current version yet — create one
+		// No RenderTask for the current version: the Target has never
+		// rendered, its status was lost (recreated Target, etcd lost), or the
+		// task is gone. The tag of that version may still be in the registry
+		// with other content, so the render gets a new version, never the
+		// old one again.
 		needsNewBootstrap = true
 	case err != nil:
 		return ctrl.Result{}, fmt.Errorf("failed to get bootstrap RenderTask: %w", err)
@@ -695,56 +761,89 @@ func (r *TargetReconciler) reconcileBootstrap(ctx context.Context, target *solar
 		}
 
 		existingInput := bootstrapRT.Spec.RendererConfig.BootstrapConfig.Input
-		if !apiequality.Semantic.DeepEqual(desiredInput, existingInput) ||
+		needsNewBootstrap = !apiequality.Semantic.DeepEqual(desiredInput, existingInput) ||
 			signingKey.config().GetKeyID() != bootstrapRT.Spec.Signing.GetKeyID() ||
-			signingKey.retries(bootstrapRT) {
-			bootstrapVersion++
-			needsNewBootstrap = true
-		}
+			signingKey.retries(bootstrapRT)
 	}
 
 	if needsNewBootstrap {
-		// An existing task is only adopted when it was built from the desired input,
-		// otherwise move on to the next version until one is free or matches.
-		for {
-			spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
-			if specErr != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
+		// The version must be above every tag in the repository, also above
+		// those the status does not know. Without the list there is no safe
+		// version: wait for the registry instead of guessing.
+		tags, tagsErr := r.listBootstrapTags(ctx, target, registry)
+		if tagsErr != nil {
+			if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonRegistryUnavailable,
+				"Waiting for the registry to choose the next bootstrap version: "+tagsErr.Error()); condErr != nil {
+				return ctrl.Result{}, condErr
 			}
 
-			bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
-			bootstrapRT = &solarv1alpha1.RenderTask{
-				Name:        bootstrapRTName,
-				Namespace:   target.Namespace,
-				Annotations: signingKey.annotations(),
-				Spec:        spec,
-			}
-
-			err := r.Create(ctx, bootstrapRT)
-			if err == nil {
-				log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
-				r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
-					"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
-
-				break
-			}
-			if !apierrors.IsAlreadyExists(err) {
-				return ctrl.Result{}, fmt.Errorf("failed to create bootstrap RenderTask: %w", err)
-			}
-
-			if err := r.Get(ctx, client.ObjectKey{Name: bootstrapRTName, Namespace: target.Namespace}, bootstrapRT); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get existing bootstrap RenderTask: %w", err)
-			}
-			if apiequality.Semantic.DeepEqual(spec.RendererConfig.BootstrapConfig.Input, bootstrapRT.Spec.RendererConfig.BootstrapConfig.Input) &&
-				spec.Signing.GetKeyID() == bootstrapRT.Spec.Signing.GetKeyID() {
-				break
-			}
-			bootstrapVersion++
+			return ctrl.Result{}, tagsErr
 		}
+
+		nextVersion, versionErr := nextBootstrapVersion(bootstrapVersion, tags)
+		if versionErr != nil {
+			if condErr := r.setCondition(ctx, target, ConditionTypeBootstrapReady, metav1.ConditionFalse, ReasonFailed,
+				"Cannot choose the next bootstrap version: "+versionErr.Error()); condErr != nil {
+				return ctrl.Result{}, condErr
+			}
+
+			return ctrl.Result{}, versionErr
+		}
+
+		// The status is written before a render, so the Target's own tags are
+		// never above it. Tags that are come from a former Target of this name
+		// or from a status that was lost or restored.
+		if nextVersion > bootstrapVersion+1 {
+			r.Recorder.Eventf(target, nil, corev1.EventTypeWarning, "BootstrapTagsNotOwn", "Render",
+				"Repository %s holds tags up to %s that this Target did not render, continuing with %s",
+				bootstrapRepository(target), bootstrapTag(nextVersion-1), bootstrapTag(nextVersion))
+		}
+
+		bootstrapVersion = nextVersion
+
+		spec, specErr := r.computeBootstrapRenderTaskSpec(target, releases, registry, bootstrapVersion, signingKey)
+		if specErr != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to compute bootstrap RenderTask spec: %w", specErr)
+		}
+
+		bootstrapRTName = targetRenderTaskName(target.Name, bootstrapVersion)
+
+		// Persist the version before creating its RenderTask: if this write
+		// fails, nothing has been rendered under the version. The condition
+		// goes out in the same write, so the old version's Ready is never
+		// read for the new one.
+		target.Status.BootstrapVersion = bootstrapVersion
+		apimeta.SetStatusCondition(&target.Status.Conditions, metav1.Condition{
+			Type:               ConditionTypeBootstrapReady,
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: target.Generation,
+			Reason:             ReasonPending,
+			Message:            "Waiting for bootstrap RenderTask " + bootstrapRTName + " to complete",
+		})
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to update Target bootstrap status: %w", err)
+		}
+
+		bootstrapRT = &solarv1alpha1.RenderTask{
+			Name:        bootstrapRTName,
+			Namespace:   target.Namespace,
+			Annotations: signingKey.annotations(),
+			Spec:        spec,
+		}
+
+		// The version is new, so a task of that name is not this render's:
+		// AlreadyExists is an error here. The next reconcile compares that
+		// task's input and signing key and takes another version if they differ.
+		if err := r.Create(ctx, bootstrapRT); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to create bootstrap RenderTask: %w", err)
+		}
+
+		log.V(1).Info("Created bootstrap RenderTask", "renderTask", bootstrapRTName, "bootstrapVersion", bootstrapVersion)
+		r.Recorder.Eventf(target, nil, corev1.EventTypeNormal, "Created", "Create",
+			"Created bootstrap RenderTask %s (version %d)", bootstrapRTName, bootstrapVersion)
 	}
 
-	// Update target status from bootstrap RenderTask. The condition goes out in the same
-	// write as a new bootstrapVersion, so the old version's Ready is never read for the new one.
+	// Update target status from bootstrap RenderTask.
 	failed := apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobFailed)
 	succeeded := !failed && apimeta.IsStatusConditionTrue(bootstrapRT.Status.Conditions, ConditionTypeJobSucceeded)
 	cond := metav1.Condition{
@@ -1546,8 +1645,8 @@ func (r *TargetReconciler) computeBootstrapRenderTaskSpec(target *solarv1alpha1.
 	sort.Strings(releaseNames)
 
 	chartName := fmt.Sprintf("bootstrap-%s", target.Name)
-	repo := fmt.Sprintf("%s/%s", target.Namespace, chartName)
-	tag := fmt.Sprintf(bootstrapTagFormat, bootstrapVersion)
+	repo := bootstrapRepository(target)
+	tag := bootstrapTag(bootstrapVersion)
 
 	var signingKeyRef *corev1.LocalObjectReference
 	if signingKey != nil {

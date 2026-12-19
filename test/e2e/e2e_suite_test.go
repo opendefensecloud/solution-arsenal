@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -349,4 +350,41 @@ func getRenderBindingsByArtifact(namespace, artifactName string) []string {
 	Expect(err).NotTo(HaveOccurred())
 
 	return getNonEmptyLines(output)
+}
+
+// renderedBootstrapVersion waits until the Target's bootstrap version is above
+// prev and its chart is in zot-deploy, and returns that version; prev 0 waits
+// for the first render. The version depends on the tags already in the
+// repository, and one whose RenderTask could not be created is never pushed, so
+// the status is read again on every attempt.
+func renderedBootstrapVersion(namespace, target string, prev int64) int64 {
+	GinkgoHelper()
+
+	var version int64
+
+	ctx := GinkgoT().Context()
+	registry := newZotClient(zotDeployHost)
+
+	Eventually(func(g Gomega) {
+		cmd := exec.Command(kubectlBinary, "get", "target", "-n", namespace, target,
+			"-o", "jsonpath={.status.bootstrapVersion}")
+		output, err := run(cmd)
+		g.Expect(err).NotTo(HaveOccurred())
+		v, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+		g.Expect(err).NotTo(HaveOccurred(), "no bootstrap version yet: %q", output)
+		g.Expect(v).To(BeNumerically(">", prev))
+
+		repo, err := registry.Repository(ctx, fmt.Sprintf("%s/bootstrap-%s", namespace, target))
+		g.Expect(err).NotTo(HaveOccurred())
+		_, _, err = repo.FetchReference(ctx, bootstrapTag(v))
+		g.Expect(err).NotTo(HaveOccurred(), "chart %s is not pushed yet", bootstrapTag(v))
+		version = v
+	}).Should(Succeed())
+
+	return version
+}
+
+// bootstrapTag is the chart tag of a bootstrap version.
+func bootstrapTag(version int64) string {
+	return fmt.Sprintf("v0.0.%d", version)
 }
