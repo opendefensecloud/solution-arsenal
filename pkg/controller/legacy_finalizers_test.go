@@ -68,7 +68,7 @@ var _ = Describe("own finalizers", func() {
 	)
 
 	// An earlier version can add its finalizer at any time before it stops, also after this
-	// version started, so the finalizer is removed when the object is deleted.
+	// version started, so the finalizer is removed whenever an object carries it.
 	DescribeTable("are removed from objects an earlier version created",
 		func(newObject func() client.Object, finalizer string) {
 			obj := newObject()

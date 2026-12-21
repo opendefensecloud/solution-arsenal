@@ -87,7 +87,7 @@ Names are truncated to 57 characters before the suffix to stay within the 63-cha
 
 ## Deletion Behavior
 
-> **Warning:** Deleting a Profile undeploys its Release from every matched Target.
+> **Warning:** Deleting a Profile can undeploy its Release from every matched Target.
 
 The Profile's ReleaseBindings carry a controller owner reference to it, so the Kubernetes garbage collector deletes them with the Profile. A Target keeps its releases running when it loses its last binding and does not set `pruneWhenUnbound` (see [Target controller](target_controller.md)). The Release stays protected from deletion until the bindings are gone (see [Deletion protection](../deletion-protection.md)).
 

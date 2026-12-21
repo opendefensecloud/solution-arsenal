@@ -37,7 +37,8 @@ var legacyFinalizers = []struct {
 
 // SetupLegacyFinalizerCleanup sets up one controller per legacy finalizer that removes it from
 // every object that has it. It does not run once at start, because an earlier version that still
-// runs during a rolling update can add its finalizer again afterwards.
+// runs during a rolling update can add its finalizer again afterwards. Until that version stops,
+// it and this cleanup may take turns adding and removing the finalizer.
 func SetupLegacyFinalizerCleanup(mgr ctrl.Manager) error {
 	c := mgr.GetClient()
 	for _, l := range legacyFinalizers {
