@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -509,7 +510,24 @@ func ociAuthFromSecret(secret *corev1.Secret, registryHost string) (authn.Authen
 		return authn.FromConfig(ac), nil
 	}
 
+	// Docker also writes the key as a URL with a path, "https://host/v1/". The
+	// renderer's credential store reads those, so the controller does too.
+	for _, key := range slices.Sorted(maps.Keys(cfg.Auths)) {
+		if dockerConfigHost(key) == registryHost {
+			return authn.FromConfig(cfg.Auths[key]), nil
+		}
+	}
+
 	return authn.Anonymous, nil
+}
+
+// dockerConfigHost reduces a key of a Docker config's auths to the registry
+// host: without scheme and without path.
+func dockerConfigHost(key string) string {
+	key = strings.TrimPrefix(strings.TrimPrefix(key, "https://"), "http://")
+	host, _, _ := strings.Cut(key, "/")
+
+	return host
 }
 
 // mapRenderBindingToArtifact maps a RenderBinding event to a reconcile request
