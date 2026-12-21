@@ -14,8 +14,9 @@ type RegistryBindingSpec struct {
 	// Target resides in a different namespace than this RegistryBinding; cross-namespace
 	// references require a ReferenceGrant in the Target's namespace that permits this
 	// RegistryBinding's namespace.
+	// TargetRef is immutable.
 	TargetRef ObjectReference `json:"targetRef"`
-	// RegistryRef references the Registry being bound.
+	// RegistryRef references the Registry being bound. RegistryRef is immutable.
 	RegistryRef corev1.LocalObjectReference `json:"registryRef"`
 }
 

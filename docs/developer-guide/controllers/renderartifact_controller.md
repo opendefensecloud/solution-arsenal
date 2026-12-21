@@ -134,7 +134,7 @@ As a second check, the artifact's `spec.baseURL` must match the Registry's `spec
 | Watched Resource | Mapping |
 |---|---|
 | `RenderArtifact` | Direct reconcile |
-| `RenderBinding` | Reconcile the RenderArtifact named in `spec.renderArtifactRef`, in the binding's namespace |
+| `RenderBinding` | Reconcile the RenderArtifact named in `spec.renderArtifactRef`, in the binding's namespace. Updates pass only when the spec (generation) or the deletion timestamp changed; `spec.registryRef` is the only spec field that can change |
 
 The RenderBinding watch is what makes garbage collection prompt: deleting a Target deletes its RenderBindings, each deletion enqueues the artifact, and the artifact deletes itself once the last one is gone.
 

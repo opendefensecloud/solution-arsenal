@@ -17,6 +17,7 @@ type ReleaseBindingSpec struct {
 	// TargetRef is immutable.
 	TargetRef ObjectReference `json:"targetRef"`
 	// ReleaseRef references the Release to deploy.
+	// ReleaseRef is immutable.
 	ReleaseRef corev1.LocalObjectReference `json:"releaseRef"`
 }
 

@@ -7,11 +7,11 @@ weight: 40
 
 The Profile controller manages the lifecycle of `Profile` custom resources in SolAr. It evaluates each Profile's `targetSelector` label selector against Targets in the same namespace and, when a `ReferenceGrant` permits it, against Targets in other namespaces as well. It creates or deletes `ReleaseBinding` resources accordingly.
 
-Each owned binding follows the Profile's `releaseRef`. When `releaseRef` changes, the controller updates the existing bindings in place rather than recreating them, so a Target is never rendered without its binding during the switch.
+Each owned binding follows the Profile's `releaseRef`. A binding's `spec.releaseRef` is immutable, so when the Profile's `releaseRef` changes, the controller replaces each binding: it creates a binding for the new Release first and deletes the old one after, so a Target is never rendered without a binding during the switch. The new binding gets a new name.
 
 A Profile is the mechanism for automated, fleet-wide rollouts: rather than manually binding each Target to a Release, an operator defines a Profile that continuously keeps the binding set in sync with the set of matching Targets.
 
-`ReleaseBinding` resources are always created in the **Profile's namespace**. When the matched Target lives in a different namespace, the binding carries `spec.targetNamespace` pointing to the Target's namespace. The Target controller discovers these cross-namespace bindings using the same `ReferenceGrant`. See [ReferenceGrants](../../user-guide/reference-grants.md) for details.
+`ReleaseBinding` resources are always created in the **Profile's namespace**. When the matched Target lives in a different namespace, the binding's `spec.targetRef.namespace` names the Target's namespace. The Target controller discovers these cross-namespace bindings using the same `ReferenceGrant`. See [ReferenceGrants](../../user-guide/reference-grants.md) for details.
 
 ## Architecture
 

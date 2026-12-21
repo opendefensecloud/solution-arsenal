@@ -98,7 +98,9 @@ var _ = Describe("deletion protection", func() {
 	)
 
 	// protects creates two protected objects and a referrer of the first, and checks that
-	// a deletion waits for the referrer to switch away or to go.
+	// a deletion waits for the referrer to switch away or to go. A nil setRef is for
+	// referrers whose reference is immutable: the first object is released once the
+	// referrer goes.
 	protects := func(newProtected func(name string) client.Object, newReferrer func(name, ref string) client.Object, setRef func(referrer client.Object, ref string)) {
 		GinkgoHelper()
 		prefix := "pf-" + strings.ToLower(CurrentSpecReport().LeafNodeText)
@@ -111,6 +113,14 @@ var _ = Describe("deletion protection", func() {
 		By("holding the object the referrer points at")
 		Expect(k8sClient.Delete(ctx, a)).To(Succeed())
 		Consistently(held(a), consistentlyDuration).Should(Succeed())
+
+		if setRef == nil {
+			By("letting it go once the referrer is gone")
+			Expect(k8sClient.Delete(ctx, ref)).To(Succeed())
+			Eventually(gone(a), eventuallyTimeout).Should(BeTrue())
+
+			return
+		}
 
 		By("letting it go once the referrer switches away")
 		update(ref, func() { setRef(ref, b.GetName()) })
@@ -191,7 +201,7 @@ var _ = Describe("deletion protection", func() {
 						},
 					}
 				},
-				func(o client.Object, ref string) { o.(*solarv1alpha1.ReleaseBinding).Spec.ReleaseRef.Name = ref })
+				nil)
 		})
 
 		It("Target", func() {
@@ -218,7 +228,7 @@ var _ = Describe("deletion protection", func() {
 						},
 					}
 				},
-				func(o client.Object, ref string) { o.(*solarv1alpha1.RegistryBinding).Spec.RegistryRef.Name = ref })
+				nil)
 		})
 
 		It("waits for every referrer when there are two", func() {

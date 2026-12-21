@@ -168,8 +168,8 @@ release has no report entry, and for `Filtered` and `Unresolved`. While the
 report is stale, incomplete or not yet written, or two entries share the
 `uniqueName`, the flags go `Unknown` with the same reason as `Deployed`.
 
-A listed binding that no longer exists, or whose `targetRef` now names another
-Target, is skipped: the list survives the Target controller's early returns, so
+A listed binding that no longer exists, or that was deleted and recreated under
+the same name for another Target, is skipped: the list survives the Target controller's early returns, so
 it can be out of date.
 
 A binding that names the Target but isn't listed, for example because its

@@ -533,8 +533,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `targetRef` _[ObjectReference](#objectreference)_ | TargetRef references the Target this binding applies to. When Namespace is set, the<br />Target resides in a different namespace than this RegistryBinding; cross-namespace<br />references require a ReferenceGrant in the Target's namespace that permits this<br />RegistryBinding's namespace. |  |  |
-| `registryRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | RegistryRef references the Registry being bound. |  |  |
+| `targetRef` _[ObjectReference](#objectreference)_ | TargetRef references the Target this binding applies to. When Namespace is set, the<br />Target resides in a different namespace than this RegistryBinding; cross-namespace<br />references require a ReferenceGrant in the Target's namespace that permits this<br />RegistryBinding's namespace.<br />TargetRef is immutable. |  |  |
+| `registryRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | RegistryRef references the Registry being bound. RegistryRef is immutable. |  |  |
 
 
 #### RegistryBindingStatus
@@ -682,7 +682,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `targetRef` _[ObjectReference](#objectreference)_ | TargetRef references the Target this release is bound to. When Namespace is set, the<br />Target resides in a different namespace than this ReleaseBinding; cross-namespace<br />references require a ReferenceGrant in the target's namespace that grants access to<br />this ReleaseBinding's namespace.<br />TargetRef is immutable. |  |  |
-| `releaseRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | ReleaseRef references the Release to deploy. |  |  |
+| `releaseRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | ReleaseRef references the Release to deploy.<br />ReleaseRef is immutable. |  |  |
 
 
 #### ReleaseBindingStatus
@@ -1006,10 +1006,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `renderArtifactRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | RenderArtifactRef is the name of the RenderArtifact in the same namespace. |  |  |
-| `ownerKind` _string_ | OwnerKind is the kind of the consuming resource (e.g. "Target"). |  | MinLength: 1 <br /> |
-| `ownerName` _string_ | OwnerName is the name of the consuming resource. |  | MinLength: 1 <br /> |
-| `ownerNamespace` _string_ | OwnerNamespace is the namespace of the consuming resource. |  | MinLength: 1 <br /> |
+| `renderArtifactRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#localobjectreference-v1-core)_ | RenderArtifactRef is the name of the RenderArtifact in the same namespace.<br />RenderArtifactRef is immutable. |  |  |
+| `ownerKind` _string_ | OwnerKind is the kind of the consuming resource (e.g. "Target"). OwnerKind is immutable. |  | MinLength: 1 <br /> |
+| `ownerName` _string_ | OwnerName is the name of the consuming resource. OwnerName is immutable. |  | MinLength: 1 <br /> |
+| `ownerNamespace` _string_ | OwnerNamespace is the namespace of the consuming resource. OwnerNamespace is immutable. |  | MinLength: 1 <br /> |
 | `registryRef` _[ObjectReference](#objectreference)_ | RegistryRef references the Registry this binding's owner currently resolves for<br />pushing the shared RenderArtifact. The RenderArtifact controller re-pins<br />RenderArtifact.Spec.RegistryRef from a surviving RenderBinding's value whenever a<br />binding is removed, so the artifact always resolves credentials through a Registry<br />belonging to a consumer that still exists. RenderArtifact/RenderBinding never store<br />Secret-identifying information directly, only a reference to the Registry that owns<br />the credentials, resolved fresh at use time, mirroring how Target resolves its own<br />push credentials. |  | Optional: \{\} <br /> |
 
 

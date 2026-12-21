@@ -337,7 +337,7 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				}
 			)
 
-			It("updates the existing ReleaseBinding in place and lets the old Release go", func() {
+			It("replaces the ReleaseBinding and lets the old Release go", func() {
 				r1 := createRelease("rr-switch-r1")
 				r2 := createRelease("rr-switch-r2")
 				target := newTarget("rr-switch-target", map[string]string{"env": "rr-switch"})
@@ -362,7 +362,7 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				Eventually(func(g Gomega) {
 					bindings := listOwnedBindings(profile.Name)
 					g.Expect(bindings).To(HaveLen(1))
-					g.Expect(bindings[0].Name).To(Equal(bindingName))
+					g.Expect(bindings[0].Name).NotTo(Equal(bindingName))
 					g.Expect(bindings[0].Spec.ReleaseRef.Name).To(Equal(r2.Name))
 				}, eventuallyTimeout).Should(Succeed())
 

@@ -35,7 +35,8 @@ On deletion, the controller removes `solar.opendefense.cloud/registrybinding-fin
 
 The RegistryBinding controller is triggered when:
 
-- A `RegistryBinding` resource is created, updated, or deleted.
+- A `RegistryBinding` resource is created or deleted, or its deletion starts. Its `spec.targetRef` and `spec.registryRef`
+  are immutable; to bind another Target or Registry, delete the binding and create a new one.
 
 ## Relationship to Other Controllers
 

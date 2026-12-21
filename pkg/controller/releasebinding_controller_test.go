@@ -444,6 +444,6 @@ var _ = Describe("ReleaseBindingReconciler Granted condition", Ordered, func() {
 			g.Expect(apierrors.IsConflict(err)).To(BeFalse())
 		}, eventuallyTimeout).Should(Succeed())
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected Invalid, got %v", err)
-		Expect(err.Error()).To(ContainSubstring("targetRef is immutable"))
+		Expect(err.Error()).To(And(ContainSubstring("spec.targetRef"), ContainSubstring("field is immutable")))
 	})
 })

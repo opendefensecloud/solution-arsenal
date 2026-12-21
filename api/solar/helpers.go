@@ -35,6 +35,16 @@ func incrementGenerationIfNotEqual(o resource.Object, a, b any) {
 	}
 }
 
+// withDefaultNamespace returns ref with an empty namespace set to ns, the namespace of the
+// referencing object.
+func withDefaultNamespace(ref ObjectReference, ns string) ObjectReference {
+	if ref.Namespace == "" {
+		ref.Namespace = ns
+	}
+
+	return ref
+}
+
 // Protection finalizers. Every ComponentVersion, Release and Registry carries its
 // finalizer from creation. The protection controller removes it once the object is
 // being deleted and nothing references it any more.

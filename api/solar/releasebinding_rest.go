@@ -4,11 +4,11 @@
 package solar
 
 import (
-	"cmp"
 	"context"
 
 	"go.opendefense.cloud/kit/apiserver/resource"
 	"go.opendefense.cloud/kit/apiserver/rest"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -59,15 +59,14 @@ func (o *ReleaseBinding) PrepareForCreate(ctx context.Context) {
 	o.Generation = 1
 }
 
-// ValidateUpdate keeps spec.targetRef immutable
 func (o *ReleaseBinding) ValidateUpdate(ctx context.Context, old runtime.Object) field.ErrorList {
 	or := old.(*ReleaseBinding)
-	if o.Spec.TargetRef.Name != or.Spec.TargetRef.Name ||
-		cmp.Or(o.Spec.TargetRef.Namespace, o.Namespace) != cmp.Or(or.Spec.TargetRef.Namespace, or.Namespace) {
-		return field.ErrorList{field.Forbidden(field.NewPath("spec").Child("targetRef"), "targetRef is immutable")}
-	}
+	spec := field.NewPath("spec")
 
-	return nil
+	return append(
+		apivalidation.ValidateImmutableField(withDefaultNamespace(o.Spec.TargetRef, o.Namespace),
+			withDefaultNamespace(or.Spec.TargetRef, or.Namespace), spec.Child("targetRef")),
+		apivalidation.ValidateImmutableField(o.Spec.ReleaseRef, or.Spec.ReleaseRef, spec.Child("releaseRef"))...)
 }
 
 func (o *ReleaseBinding) ConvertToTable(ctx context.Context, tableOptions runtime.Object) (*metav1.Table, error) {

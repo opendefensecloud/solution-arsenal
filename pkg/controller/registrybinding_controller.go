@@ -11,13 +11,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
 
-// RegistryBindingReconciler manages the deletion-protection finalizer on the Registry referenced
-// by each RegistryBinding, preventing Registry deletion while RegistryBindings exist.
+// RegistryBindingReconciler manages the finalizer of each RegistryBinding. The Registry a binding
+// references is protected from deletion by the ProtectionReconciler.
 type RegistryBindingReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -86,6 +87,6 @@ func (r *RegistryBindingReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // SetupWithManager sets up the controller with the Manager.
 func (r *RegistryBindingReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&solarv1alpha1.RegistryBinding{}).
+		For(&solarv1alpha1.RegistryBinding{}, builder.WithPredicates(specChangedPredicate())).
 		Complete(r)
 }

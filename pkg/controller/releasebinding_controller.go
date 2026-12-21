@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -98,33 +99,31 @@ func (r *ReleaseBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 }
 
 // syncGranted sets the Granted condition on a binding whose targetRef points into another
-// namespace, and removes it from one that doesn't. rb must be the latest known version.
+// namespace. targetRef is immutable, so a binding in its Target's namespace never had one.
+// rb must be the latest known version.
 func (r *ReleaseBindingReconciler) syncGranted(ctx context.Context, rb *solarv1alpha1.ReleaseBinding) error {
-	var changed bool
 	targetNs := rb.Spec.TargetRef.Namespace
 	if targetNs == "" || targetNs == rb.Namespace {
-		changed = apimeta.RemoveStatusCondition(&rb.Status.Conditions, solarv1alpha1.ConditionTypeGranted)
-	} else {
-		granted, err := releaseBindingGranted(ctx, r.Client, rb.Namespace, targetNs)
-		if err != nil {
-			return fmt.Errorf("failed to check ReferenceGrant for ReleaseBinding: %w", err)
-		}
-
-		cond := metav1.Condition{
-			Type:               solarv1alpha1.ConditionTypeGranted,
-			Status:             metav1.ConditionTrue,
-			Reason:             solarv1alpha1.ReasonGranted,
-			ObservedGeneration: rb.Generation,
-		}
-		if !granted {
-			cond.Status = metav1.ConditionFalse
-			cond.Reason = solarv1alpha1.ReasonNotGranted
-			cond.Message = fmt.Sprintf("No ReferenceGrant in namespace %s allows ReleaseBindings from namespace %s to reference Targets", targetNs, rb.Namespace)
-		}
-		changed = apimeta.SetStatusCondition(&rb.Status.Conditions, cond)
+		return nil
 	}
 
-	if !changed {
+	granted, err := releaseBindingGranted(ctx, r.Client, rb.Namespace, targetNs)
+	if err != nil {
+		return fmt.Errorf("failed to check ReferenceGrant for ReleaseBinding: %w", err)
+	}
+
+	cond := metav1.Condition{
+		Type:               solarv1alpha1.ConditionTypeGranted,
+		Status:             metav1.ConditionTrue,
+		Reason:             solarv1alpha1.ReasonGranted,
+		ObservedGeneration: rb.Generation,
+	}
+	if !granted {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = solarv1alpha1.ReasonNotGranted
+		cond.Message = fmt.Sprintf("No ReferenceGrant in namespace %s allows ReleaseBindings from namespace %s to reference Targets", targetNs, rb.Namespace)
+	}
+	if !apimeta.SetStatusCondition(&rb.Status.Conditions, cond) {
 		return nil
 	}
 	if err := r.Status().Update(ctx, rb); client.IgnoreNotFound(err) != nil {
@@ -164,7 +163,7 @@ func (r *ReleaseBindingReconciler) mapReferenceGrantToReleaseBindings(ctx contex
 // SetupWithManager sets up the controller with the Manager.
 func (r *ReleaseBindingReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&solarv1alpha1.ReleaseBinding{}).
+		For(&solarv1alpha1.ReleaseBinding{}, builder.WithPredicates(specChangedPredicate())).
 		Watches(
 			&solarv1alpha1.ReferenceGrant{},
 			handler.EnqueueRequestsFromMapFunc(r.mapReferenceGrantToReleaseBindings),

@@ -8,6 +8,7 @@ import (
 
 	"go.opendefense.cloud/kit/apiserver/resource"
 	"go.opendefense.cloud/kit/apiserver/rest"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -55,8 +56,15 @@ func (o *RenderBinding) Validate(_ context.Context) field.ErrorList {
 	return validateRenderBinding(o)
 }
 
-func (o *RenderBinding) ValidateUpdate(_ context.Context, _ runtime.Object) field.ErrorList {
-	return validateRenderBinding(o)
+func (o *RenderBinding) ValidateUpdate(_ context.Context, old runtime.Object) field.ErrorList {
+	or := old.(*RenderBinding)
+	spec := field.NewPath("spec")
+	errs := validateRenderBinding(o)
+	errs = append(errs, apivalidation.ValidateImmutableField(o.Spec.RenderArtifactRef, or.Spec.RenderArtifactRef, spec.Child("renderArtifactRef"))...)
+	errs = append(errs, apivalidation.ValidateImmutableField(o.Spec.OwnerKind, or.Spec.OwnerKind, spec.Child("ownerKind"))...)
+	errs = append(errs, apivalidation.ValidateImmutableField(o.Spec.OwnerName, or.Spec.OwnerName, spec.Child("ownerName"))...)
+
+	return append(errs, apivalidation.ValidateImmutableField(o.Spec.OwnerNamespace, or.Spec.OwnerNamespace, spec.Child("ownerNamespace"))...)
 }
 
 func validateRenderBinding(o *RenderBinding) field.ErrorList {

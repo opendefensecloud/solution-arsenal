@@ -1516,14 +1516,14 @@ func schema_solar_api_solar_v1alpha1_RegistryBindingSpec(ref common.ReferenceCal
 				Properties: map[string]spec.Schema{
 					"targetRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "TargetRef references the Target this binding applies to. When Namespace is set, the Target resides in a different namespace than this RegistryBinding; cross-namespace references require a ReferenceGrant in the Target's namespace that permits this RegistryBinding's namespace.",
+							Description: "TargetRef references the Target this binding applies to. When Namespace is set, the Target resides in a different namespace than this RegistryBinding; cross-namespace references require a ReferenceGrant in the Target's namespace that permits this RegistryBinding's namespace. TargetRef is immutable.",
 							Default:     map[string]interface{}{},
 							Ref:         ref(v1alpha1.ObjectReference{}.OpenAPIModelName()),
 						},
 					},
 					"registryRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "RegistryRef references the Registry being bound.",
+							Description: "RegistryRef references the Registry being bound. RegistryRef is immutable.",
 							Default:     map[string]interface{}{},
 							Ref:         ref(v1.LocalObjectReference{}.OpenAPIModelName()),
 						},
@@ -1883,7 +1883,7 @@ func schema_solar_api_solar_v1alpha1_ReleaseBindingSpec(ref common.ReferenceCall
 					},
 					"releaseRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ReleaseRef references the Release to deploy.",
+							Description: "ReleaseRef references the Release to deploy. ReleaseRef is immutable.",
 							Default:     map[string]interface{}{},
 							Ref:         ref(v1.LocalObjectReference{}.OpenAPIModelName()),
 						},
@@ -2669,14 +2669,14 @@ func schema_solar_api_solar_v1alpha1_RenderBindingSpec(ref common.ReferenceCallb
 				Properties: map[string]spec.Schema{
 					"renderArtifactRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "RenderArtifactRef is the name of the RenderArtifact in the same namespace.",
+							Description: "RenderArtifactRef is the name of the RenderArtifact in the same namespace. RenderArtifactRef is immutable.",
 							Default:     map[string]interface{}{},
 							Ref:         ref(v1.LocalObjectReference{}.OpenAPIModelName()),
 						},
 					},
 					"ownerKind": {
 						SchemaProps: spec.SchemaProps{
-							Description: "OwnerKind is the kind of the consuming resource (e.g. \"Target\").",
+							Description: "OwnerKind is the kind of the consuming resource (e.g. \"Target\"). OwnerKind is immutable.",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
@@ -2684,7 +2684,7 @@ func schema_solar_api_solar_v1alpha1_RenderBindingSpec(ref common.ReferenceCallb
 					},
 					"ownerName": {
 						SchemaProps: spec.SchemaProps{
-							Description: "OwnerName is the name of the consuming resource.",
+							Description: "OwnerName is the name of the consuming resource. OwnerName is immutable.",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
@@ -2692,7 +2692,7 @@ func schema_solar_api_solar_v1alpha1_RenderBindingSpec(ref common.ReferenceCallb
 					},
 					"ownerNamespace": {
 						SchemaProps: spec.SchemaProps{
-							Description: "OwnerNamespace is the namespace of the consuming resource.",
+							Description: "OwnerNamespace is the namespace of the consuming resource. OwnerNamespace is immutable.",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",

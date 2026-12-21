@@ -154,9 +154,9 @@ func (r *TargetReportReconciler) bindingOutcomes(ctx context.Context, target *so
 
 // syncBindings writes each outcome onto its binding in the Target's
 // resolvedBindings, across namespaces, and marks bindings that name the Target
-// but are no longer listed. A listed binding that is gone, or that now names
-// another Target, is skipped: the list survives TargetReconciler's early
-// returns, so it can be out of date.
+// but are no longer listed. A listed binding that is gone, or that was deleted
+// and recreated under the same name for another Target, is skipped: the list
+// survives TargetReconciler's early returns, so it can be out of date.
 func (r *TargetReportReconciler) syncBindings(ctx context.Context, target *solarv1alpha1.Target, outcomes []bindingOutcome) error {
 	listed := make(map[types.NamespacedName]bool, len(target.Status.ResolvedBindings))
 

@@ -211,8 +211,8 @@ A Release annotated `solar.opendefense.cloud/target-credential: "true"` receives
 | Watched Resource  | Mapping                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
 | `Target`          | Direct reconcile of the Target                                                                               |
-| `ReleaseBinding`  | Reconcile the Target referenced by the binding (resolves `spec.targetNamespace` for cross-namespace bindings). Updates pass only when the spec (generation) or the deletion timestamp changed, so the TargetReport controller's status writes don't re-render the Target |
-| `RegistryBinding` | Reconcile the Target referenced by the binding                                                               |
+| `ReleaseBinding`  | Reconcile the Target referenced by the binding (resolves `spec.targetRef.namespace` for cross-namespace bindings). Its spec is immutable, so updates pass only when deletion starts; the TargetReport controller's status writes don't re-render the Target |
+| `RegistryBinding` | Reconcile the Target referenced by the binding. Its spec is immutable, so updates pass only when deletion starts |
 | `RenderTask`      | Reconcile the owning Target (status change only)                                                             |
 | `Registry`        | Reconcile all Targets that reference the Registry                                                            |
 | `Release`         | Reconcile all Targets bound to the Release                                                                   |

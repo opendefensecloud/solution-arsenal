@@ -276,11 +276,11 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	// Delete ReleaseBindings for targets that no longer match
-	existingByKey := map[string]*solarv1alpha1.ReleaseBinding{}
+	existingByKey := map[string][]*solarv1alpha1.ReleaseBinding{}
 	for i := range existingBindings.Items {
 		rb := &existingBindings.Items[i]
 		key := bindingTargetKey(rb)
-		existingByKey[key] = rb
+		existingByKey[key] = append(existingByKey[key], rb)
 
 		if _, desired := desiredTargets[key]; !desired {
 			log.V(1).Info("Deleting ReleaseBinding for unmatched target", "key", key)
@@ -290,27 +290,28 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 			r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Deleted", "Delete",
 				"Deleted ReleaseBinding for target %s", key)
-
-			continue
-		}
-
-		// Patch in place rather than recreate, so the Target never renders without the binding.
-		if rb.Spec.ReleaseRef != profile.Spec.ReleaseRef && rb.DeletionTimestamp.IsZero() {
-			log.V(1).Info("Updating ReleaseBinding to Profile's releaseRef", "key", key, "release", profile.Spec.ReleaseRef.Name)
-			original := rb.DeepCopy()
-			rb.Spec.ReleaseRef = profile.Spec.ReleaseRef
-			if err := r.Patch(ctx, rb, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to update ReleaseBinding releaseRef: %w", err)
-			}
-
-			r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Updated", "Update",
-				"Updated ReleaseBinding for target %s to Release %s", key, profile.Spec.ReleaseRef.Name)
 		}
 	}
 
-	// Create ReleaseBindings for new matching targets
+	// Create ReleaseBindings for new matching targets. spec.releaseRef is immutable, so a
+	// changed Profile releaseRef replaces the binding: the new one is created before the old
+	// one is deleted, so the Target never renders without a binding.
 	for key, target := range desiredTargets {
-		if _, exists := existingByKey[key]; exists {
+		var current bool
+		var stale []*solarv1alpha1.ReleaseBinding
+		for _, rb := range existingByKey[key] {
+			if rb.Spec.ReleaseRef == profile.Spec.ReleaseRef {
+				current = true
+			} else if rb.DeletionTimestamp.IsZero() {
+				stale = append(stale, rb)
+			}
+		}
+
+		if current {
+			if err := r.deleteStaleBindings(ctx, profile, key, stale); err != nil {
+				return ctrl.Result{}, err
+			}
+
 			continue
 		}
 
@@ -343,6 +344,10 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		log.V(1).Info("Created ReleaseBinding for target", "key", key)
 		r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Created", "Create",
 			"Created ReleaseBinding for target %s", key)
+
+		if err := r.deleteStaleBindings(ctx, profile, key, stale); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Update status
@@ -355,6 +360,22 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// deleteStaleBindings deletes the Profile's bindings for a Target that reference a Release
+// the Profile no longer references.
+func (r *ProfileReconciler) deleteStaleBindings(ctx context.Context, profile *solarv1alpha1.Profile, key string, stale []*solarv1alpha1.ReleaseBinding) error {
+	for _, rb := range stale {
+		ctrl.LoggerFrom(ctx).V(1).Info("Deleting ReleaseBinding for old Release", "key", key, "release", rb.Spec.ReleaseRef.Name)
+		if err := r.Delete(ctx, rb); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete ReleaseBinding: %w", err)
+		}
+
+		r.Recorder.Eventf(profile, nil, corev1.EventTypeNormal, "Deleted", "Delete",
+			"Deleted ReleaseBinding for target %s and Release %s", key, rb.Spec.ReleaseRef.Name)
+	}
+
+	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.

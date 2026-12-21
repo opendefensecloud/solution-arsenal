@@ -1585,7 +1585,7 @@ func (r *TargetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&solarv1alpha1.ReleaseBinding{},
 			handler.EnqueueRequestsFromMapFunc(r.mapReleaseBindingToTarget),
-			builder.WithPredicates(releaseBindingSpecChangedPredicate()),
+			builder.WithPredicates(specChangedPredicate()),
 		).
 		Watches(
 			&solarv1alpha1.RenderTask{},
@@ -1599,6 +1599,7 @@ func (r *TargetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&solarv1alpha1.RegistryBinding{},
 			handler.EnqueueRequestsFromMapFunc(r.mapRegistryBindingToTarget),
+			builder.WithPredicates(specChangedPredicate()),
 		).
 		Watches(
 			&solarv1alpha1.ReferenceGrant{},
