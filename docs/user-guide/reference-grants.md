@@ -106,7 +106,7 @@ spec:
 
 Without the `Target` entry, the Target controller sets `RegistryResolved=False` with reason `NotGranted`.
 
-The `RenderArtifact` entry is needed for the other half of the lifecycle: when the last `RenderBinding` for an artifact is removed, the RenderArtifact controller uses the same Registry's credentials to delete the pushed OCI tag. It requires its own `from` entry rather than reusing the `Target` one, because `RenderArtifact.spec.registryRef` is controller-populated by convention only — anyone who can create a RenderArtifact in the user namespace could otherwise point it at your Registry and use those credentials. Without the entry, OCI cleanup fails: the RenderArtifact stays in `Terminating` with `OCICleanup=False`, reason `AuthFailed`.
+The `RenderArtifact` entry lets the controller use the Registry's credentials to delete the OCI tag after the last `RenderBinding` is removed. It cannot reuse the `Target` entry because users can set `RenderArtifact.spec.registryRef` themselves. Without the entry, the controller deletes the RenderArtifact without looking up the Registry or deleting the tag. The `OCICleanupNotGranted` warning names the tag that may remain.
 
 ## App Catalog Maintainer
 

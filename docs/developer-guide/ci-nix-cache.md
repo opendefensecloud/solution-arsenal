@@ -8,9 +8,10 @@ inside the project's nix dev shell (see issue #649). To keep cold-start
 cost low, one binary cache sits in front of every nix store fetch:
 
 - **Cachix** — org-wide binary cache at
-  `https://opendefensecloud.cachix.org`. Public read; org-secret-authed
-  write. Shared across every repo under `opendefensecloud` that wires
-  in `cachix-action`.
+  `https://opendefensecloud.cachix.org`. Public read. Written only by
+  the `nix-cache` workflow on pushes to `main`, with credentials from
+  the repo's `cachix` environment. Shared across every repo under
+  `opendefensecloud` that wires in `cachix-action`.
 
 Workflows reference this via dev-kit's `setup-nix` composite action,
 which installs upstream Nix with `cachix/install-nix-action` and then
@@ -18,25 +19,27 @@ enables the cache with `cachix/cachix-action`.
 
 ## How to consume the cache (workflow author)
 
-Add `setup-nix` to any workflow that needs nix tooling:
+Add `setup-nix` to any workflow that needs nix tooling. It reads the
+public cache and takes no credentials:
 
 ```yaml
 - name: Set up nix
   uses: opendefensecloud/dev-kit/.github/actions/setup-nix@<sha>  # <tag>
-  with:
-    cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-    cachix-signing-key: ${{ secrets.CACHIX_SIGNING_KEY }}
 ```
 
-Both org-level secrets are required for push:
+Only `.github/workflows/nix-cache.yaml` writes to the cache. On every
+push to `main` (or a manual run on `main`) it builds the dev shell
+with `nix build`, and pushes it with `cachix push`. It is the only
+job that gets the two secrets, from the `cachix` environment, which
+GitHub lets deploy from `main` only:
 
-- `CACHIX_AUTH_TOKEN` authenticates with Cachix's HTTP API.
-- `CACHIX_SIGNING_KEY` signs each store path before upload — see the
+- `ENV_CACHIX_AUTH_TOKEN` authenticates with Cachix's HTTP API.
+- `ENV_CACHIX_SIGNING_KEY` signs each store path before upload — see the
   *Signing model (BYOK)* section under Risks for why we hold the
   signing key ourselves rather than letting Cachix manage it.
 
-Fork PRs receive neither secret (GitHub doesn't forward org secrets
-to forks), and `cachix-action` auto-falls-back to read-only.
+No pull request run, fork or not, gets either secret, and no other job
+holds them, so code that hasn't been reviewed can't write to the cache.
 
 …then wrap subsequent `run:` steps in the dev shell either via job-level
 `defaults.run.shell: nix develop --command bash -e {0}` or per-step
@@ -129,15 +132,16 @@ Cachix would append a new trusted public key alongside the old one.
    the personal one used in step 3 — it's cache-scoped, write-only,
    and safe to store in CI secrets.
 
-6. **Add two organisation-level GitHub Actions secrets**: GitHub →
-   `opendefensecloud` org settings → *Secrets and variables →
-   Actions → New organisation secret*. Repository access
-   *Selected repositories* with every solar-sibling repo that
-   consumes the cache.
-   - `CACHIX_AUTH_TOKEN` — the write token from step 5 (NOT the
+6. **Add two environment secrets** to the `cachix` environment of
+   each repo with a `nix-cache` workflow (solution-arsenal,
+   artifact-conduit): repo settings → *Environments → cachix →
+   Add environment secret*. `make repo-settings` creates the
+   environment, deployable from `main` only. Never add these as
+   organisation or repository secrets: those reach pull request runs.
+   - `ENV_CACHIX_AUTH_TOKEN` — the write token from step 5 (NOT the
      personal admin token from step 3; that stays on the admin's
      machine and can be discarded once setup is done).
-   - `CACHIX_SIGNING_KEY` — the private key printed by step 4.
+   - `ENV_CACHIX_SIGNING_KEY` — the private key printed by step 4.
 
 7. **Verify the setup** with `cachix doctor <cache-name>`:
 
@@ -155,10 +159,7 @@ Cachix would append a new trusted public key alongside the old one.
    token, so the public-key registration failed silently.
 
 8. **Securely discard** the personal admin token from step 3.
-   Everything else lives in the org secret store from now on.
-
-`cachix-action` adds the substituter and trusted public key
-automatically; nothing needs declaring in `flake.nix`.
+   Everything else lives in the `cachix` environments from now on.
 
 ## Risks and what to monitor
 
@@ -230,18 +231,21 @@ dev shells — verify as legitimate.
 
 This cache is configured with **bring-your-own signing key (BYOK)**.
 We generate the keypair locally during setup, hold the private half
-in the `CACHIX_SIGNING_KEY` org secret, and Cachix only sees the
-public half. Cachix can still host bytes, throttle, or delete the
-cache — but it cannot forge a signed derivation.
+in the `ENV_CACHIX_SIGNING_KEY` environment secret, and Cachix only sees
+the public half. Cachix can still host bytes, throttle, or delete the
+cache. It can also change which key CI trusts: `setup-nix` runs
+`cachix use`, which asks Cachix for the key by cache name and trusts
+whatever comes back. Pinning the key in dev-kit is planned for a later
+release.
 
 **Trust boundary in plain terms:**
 
 - *Without BYOK*: trust Cachix (the company), Cachix's
   infrastructure, every Cachix employee with access to the signing
   keystore.
-- *With BYOK*: trust whoever holds the `CACHIX_SIGNING_KEY` org
-  secret — i.e. the GitHub org's secret store and the maintainers
-  with admin access to it.
+- *With BYOK*: trust whoever holds the `ENV_CACHIX_SIGNING_KEY`
+  environment secret — i.e. the `nix-cache` job on `main`, which runs
+  only reviewed code, and the admins of the repos that hold it.
 
 **Key rotation playbook.** Treat the signing key like any other
 long-lived secret; rotate annually, or sooner on suspected
@@ -270,13 +274,17 @@ configuration change.
    Capture the printed private key. Cachix now trusts signatures
    under *either* the old or the new public key.
 
-3. Update the `CACHIX_SIGNING_KEY` org secret with the new private
-   key. The next CI run signs all new uploads under the new key.
-   Existing cache content stays valid under the old public key.
+3. Update the `ENV_CACHIX_SIGNING_KEY` secret in every `cachix`
+   environment with the new private key, and, where dev-kit pins the
+   key, change the pinned `cachix-public-key` in `setup-nix` to the
+   new public key (dev-kit release, then consumer bumps). CI then rejects paths
+   signed with the old key and builds them itself. `cachix push`
+   skips paths the cache already holds, so those stay old-signed
+   until garbage collection removes them; on suspected compromise,
+   delete and recreate the cache instead.
 
-4. **Wait at least one consumer-cache lifetime** (a week is
-   conservative) so any cached substituter state on devs' machines
-   has refreshed to include the new public key.
+4. **Tell developers** to swap the key in their `nix.conf` (see
+   *How to consume the cache (local development)*).
 
 5. **Remove the old public key.** Cachix's UI exposes key deletion
    under the cache's settings page (this operation *is* supported
@@ -293,12 +301,12 @@ configuration change.
 *write access*, signing key controls *what the cache says is
 authentic*):
 
-- Rotate `CACHIX_AUTH_TOKEN` annually. Cachix supports multiple
+- Rotate `ENV_CACHIX_AUTH_TOKEN` annually. Cachix supports multiple
   write tokens per cache concurrently — issue a new token, update
-  the org secret, then revoke the old token from Cachix.
-- Limit repository-access scope on both org secrets to repos that
-  actually need to push. Read-only consumers (local dev, fork PRs)
-  don't need either secret.
+  the `cachix` environment secrets, then revoke the old token from
+  Cachix.
+- Only repos with a `nix-cache` workflow get the environment secrets.
+  Read-only consumers (every other job, local dev, PRs) need neither.
 
 ### OAuth App approval is one-way
 
@@ -307,17 +315,18 @@ admin revokes it from the GitHub org settings page. Not a problem in
 normal operation; mention here so it shows up in the audit trail if
 someone wonders why Cachix has third-party-app access on the org.
 
-### Fork PR pushes are silently disabled
+### Pull requests never push
 
-Fork PRs don't receive organisation secrets — `CACHIX_AUTH_TOKEN`
-arrives empty in those runs. `cachix-action` auto-detects this and
-falls back to read-only. Fork-PR builds still benefit from the cache
-(reads are public) but don't push their build outputs. This is the
-secure default; without it a malicious fork PR could poison the cache.
+No pull request run gets the Cachix secrets, from a fork or from a
+branch in this repo. `cachix-action` sees an empty token and runs
+read-only. PR builds still benefit from the cache (reads are public)
+but don't push their build outputs. Until a PR changing the dev shell
+(e.g. a `flake.lock` bump) is merged, its jobs build the changed
+paths themselves; `nix-cache` pushes them once it lands on `main`.
 
-If a fork PR fails with a Cachix push error, the symptom is a
-warning-level log line — not a hard failure. The build still succeeds
-via cold compile.
+`cachix-action`'s own post-step push only logs a warning when it
+fails, so `nix-cache` pushes explicitly with `cachix push`: a broken
+token or key turns that job red.
 
 ## Alternatives we considered
 
@@ -346,8 +355,8 @@ Why we didn't pick it for this ticket:
 - We do not need OIDC's no-long-lived-secret property strongly enough
   to take on the smaller-ecosystem risk; BYOK on Cachix already
   removes Cachix from the signing-trust boundary, and our two
-  remaining long-lived secrets (`CACHIX_AUTH_TOKEN`,
-  `CACHIX_SIGNING_KEY`) rotate annually.
+  remaining long-lived secrets (`ENV_CACHIX_AUTH_TOKEN`,
+  `ENV_CACHIX_SIGNING_KEY`) rotate annually.
 
 If the Cachix free-tier billing risk above ever becomes acute (e.g.
 the cache outgrows free tier and we don't want to pay), FlakeHub is
@@ -398,11 +407,11 @@ Two independent caches are in play in the workflows this PR touches:
 | **Budget** | Free tier ~10 GB; **growth risk — see Risks** | 10 GB per repo, hard cap, LRU eviction |
 | **Scope** | Global across all opendefensecloud repos | Per ref (branch / PR), trust-scoped per #237 pattern |
 | **Auth (read)** | Public, zero config | Implicit |
-| **Auth (write)** | `CACHIX_AUTH_TOKEN` + `CACHIX_SIGNING_KEY` (BYOK); fork PRs auto-fallback to read-only | Implicit |
+| **Auth (write)** | `ENV_CACHIX_AUTH_TOKEN` + `ENV_CACHIX_SIGNING_KEY` (BYOK) in the `cachix` environment, used only by `nix-cache` on `main` | Implicit |
 | **Cross-repo sharing** | Yes | No |
 | **Cross-PR fork sharing** | Yes (read) | No |
 | **Failure mode if missing** | Cold rebuild from source | Cold `go mod download` + full compile |
-| **Failure mode if poisoned** | Content-addressed; cache cannot lie about derivation outputs (hash check fails) | Trust-scoping mitigates (see #237) |
+| **Failure mode if poisoned** | Nix accepts only paths signed with a trusted key, and only `nix-cache` on `main` holds the signing key; the trusted key is looked up by cache name | Trust-scoping mitigates (see #237) |
 
 **They cover different things.** Cachix serves nix-store derivations
 (Go toolchain, all system tooling, everything the flake evaluates).
