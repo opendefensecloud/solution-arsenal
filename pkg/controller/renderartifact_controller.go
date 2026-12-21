@@ -38,14 +38,13 @@ const (
 	ReasonDeleteFailed = "DeleteFailed"
 )
 
-// RenderArtifactReconciler reconciles RenderArtifact objects.
-// It sets status.ChartURL and status.Digest, and acts as the GC controller: when the last RenderBinding
-// referencing a RenderArtifact is removed, it attempts to delete the OCI tag
-// and then deletes the RenderArtifact object itself.
-//
-// OCI tag deletion failures are surfaced as a status condition and a Warning event
-// so users have visibility; the finalizer is kept until the deletion succeeds,
-// making the artifact object "stuck" in a visible state.
+var (
+	errPinnedRegistryNotFound = errors.New("pinned Registry not found")
+	errRegistryNotGranted     = errors.New("no ReferenceGrant permits Registry access")
+)
+
+// RenderArtifactReconciler records chart URLs and digests, and garbage-collects
+// artifacts after their last RenderBinding is removed.
 type RenderArtifactReconciler struct {
 	client.Client
 	Scheme    *runtime.Scheme
@@ -113,9 +112,6 @@ func (r *RenderArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			}
 
 			if err := r.cleanupOCIArtifact(ctx, artifact); err != nil {
-				// Failure is already logged + event fired inside cleanupOCIArtifact.
-				// Keep the finalizer by returning the error so the object stays visible
-				// with the OCICleanup=False condition set.
 				return ctrl.Result{}, err
 			}
 
@@ -273,10 +269,6 @@ func (r *RenderArtifactReconciler) renderArtifactBound(ctx context.Context, arti
 	return false, nil
 }
 
-// cleanupOCIArtifact attempts to delete the OCI tag from the registry.
-// On failure it sets a status condition and fires a Warning event so the user
-// can see why the RenderArtifact is stuck, then returns the error to keep the
-// finalizer in place.
 func (r *RenderArtifactReconciler) cleanupOCIArtifact(ctx context.Context, artifact *solarv1alpha1.RenderArtifact) error {
 	log := ctrl.LoggerFrom(ctx)
 
@@ -290,6 +282,21 @@ func (r *RenderArtifactReconciler) cleanupOCIArtifact(ctx context.Context, artif
 	}
 
 	auth, plainHTTP, err := r.resolveAuth(ctx, artifact, registryHost)
+	var skipReason string
+	switch {
+	case errors.Is(err, errPinnedRegistryNotFound):
+		skipReason = "OCICleanupRegistryMissing"
+	case errors.Is(err, errRegistryNotGranted):
+		skipReason = "OCICleanupNotGranted"
+	}
+	if skipReason != "" {
+		r.Recorder.Eventf(artifact, nil, corev1.EventTypeWarning, skipReason, "Delete",
+			"Skipping OCI tag cleanup for %s; the tag may remain: %v", rawRef, err)
+		log.Info("Skipping OCI tag cleanup; the tag may remain", "ref", rawRef, "reason", skipReason, "error", err.Error())
+
+		return nil
+	}
+
 	if err != nil {
 		log.Error(err, "Failed to resolve OCI auth; RenderArtifact will remain until secret is accessible",
 			"artifact", artifact.Name)
@@ -419,10 +426,8 @@ func (r *RenderArtifactReconciler) resolveAuth(ctx context.Context, artifact *so
 		}
 		if !granted {
 			return nil, false, fmt.Errorf(
-				"no ReferenceGrant in namespace %s with from[].kind=RenderArtifact, from[].namespace=%s and to[].kind=Registry "+
-					"allows RenderArtifact %s/%s to access Registry %s/%s",
-				registryNamespace, artifact.Namespace,
-				artifact.Namespace, artifact.Name, registryNamespace, artifact.Spec.RegistryRef.Name)
+				"%w: Registry %s/%s requires a grant with from[].kind=RenderArtifact, from[].namespace=%s and to[].kind=Registry",
+				errRegistryNotGranted, registryNamespace, artifact.Spec.RegistryRef.Name, artifact.Namespace)
 		}
 	}
 
@@ -431,6 +436,11 @@ func (r *RenderArtifactReconciler) resolveAuth(ctx context.Context, artifact *so
 		Name:      artifact.Spec.RegistryRef.Name,
 		Namespace: registryNamespace,
 	}, registry); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, false, fmt.Errorf("%w: failed to get Registry %s/%s: %w",
+				errPinnedRegistryNotFound, registryNamespace, artifact.Spec.RegistryRef.Name, err)
+		}
+
 		return nil, false, fmt.Errorf("failed to get Registry %s/%s: %w", registryNamespace, artifact.Spec.RegistryRef.Name, err)
 	}
 

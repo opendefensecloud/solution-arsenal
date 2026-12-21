@@ -405,6 +405,46 @@ var _ = Describe("RenderArtifactController", Ordered, func() {
 				return apierrors.IsNotFound(err)
 			}, eventuallyTimeout).Should(BeTrue(), "RenderArtifact should be GC'd after last binding is removed")
 		})
+
+		It("releases an orphaned RenderArtifact after its pinned Registry is deleted", func() {
+			registry := &solarv1alpha1.Registry{
+				Name: "registry-a", Namespace: ns.Name,
+				Spec: solarv1alpha1.RegistrySpec{Hostname: "registry.example.com"},
+			}
+			Expect(k8sClient.Create(ctx, registry)).To(Succeed())
+
+			art := newArtifact("art-registry-gone")
+			art.Spec.Repository = "ns/registry-gone"
+			art.Spec.RegistryRef = &solarv1alpha1.ObjectReference{Name: registry.Name}
+			binding := newBinding("binding-registry-gone", art.Name)
+			binding.Spec.RegistryRef = art.Spec.RegistryRef
+			Expect(k8sClient.Create(ctx, binding)).To(Succeed())
+			Expect(k8sClient.Create(ctx, art)).To(Succeed())
+
+			artKey := client.ObjectKeyFromObject(art)
+			Eventually(func(g Gomega) {
+				got := &solarv1alpha1.RenderArtifact{}
+				g.Expect(k8sClient.Get(ctx, artKey, got)).To(Succeed())
+				g.Expect(got.Finalizers).To(ContainElement(renderArtifactFinalizer))
+				g.Expect(got.Status.Digest).To(Equal(stubChartDigest))
+			}, eventuallyTimeout).Should(Succeed())
+
+			Expect(k8sClient.Delete(ctx, registry)).To(Succeed())
+			registryKey := client.ObjectKeyFromObject(registry)
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, registryKey, &solarv1alpha1.Registry{}))
+			}, eventuallyTimeout).Should(BeTrue(), "Registry must be gone before the last binding is deleted")
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+
+			Eventually(func(g Gomega) {
+				got := &solarv1alpha1.RenderArtifact{}
+				err := k8sClient.Get(ctx, artKey, got)
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(),
+					"GET error: %v; deletion timestamp: %v; finalizers: %v; conditions: %+v",
+					err, got.DeletionTimestamp, got.Finalizers, got.Status.Conditions)
+			}, eventuallyTimeout).Should(Succeed())
+			Expect(fakeTagDeleter.calls()).NotTo(ContainElement("registry.example.com/ns/registry-gone:v1.0.0"))
+		})
 	})
 
 	Context("repinCredentials: no binding carries a reference", Label("renderartifact"), func() {
