@@ -87,17 +87,11 @@ Names are truncated to 57 characters before the suffix to stay within the 63-cha
 
 ## Deletion Behavior
 
-> **Warning:** Deleting a Profile is a destructive, cascading operation.
+> **Warning:** Deleting a Profile undeploys its Release from every matched Target.
 
-The Profile has no finalizer. Its ReleaseBindings carry a controller owner reference to it, so the Kubernetes garbage collector deletes them once the Profile is gone. The bindings may outlive the Profile for a moment.
+The Profile's ReleaseBindings carry a controller owner reference to it, so the Kubernetes garbage collector deletes them with the Profile. A Target keeps its releases running when it loses its last binding and does not set `pruneWhenUnbound` (see [Target controller](target_controller.md)). The Release stays protected from deletion until the bindings are gone (see [Deletion protection](../deletion-protection.md)).
 
-The Release a Profile references cannot be deleted while the Profile or one of its ReleaseBindings exists, also while the binding waits for the garbage collector. See [Deletion protection](../deletion-protection.md).
-
-The garbage collector deletes all owned ReleaseBindings. There is no grace period or confirmation step. Each matched Target then undeploys the Release, except when it was the Target's last binding and the Target does not set `pruneWhenUnbound`: such a Target keeps its releases running (see [Target controller](target_controller.md)).
-
-To remove a Profile without triggering undeployment, first remove or relabel all matching Targets so the Profile controller reconciles and removes the ReleaseBindings itself, then delete the Profile once it has no owned bindings.
-
-`kubectl delete profile <name> --cascade=orphan` keeps the bindings: the garbage collector removes their owner reference instead of deleting them. They stay deployed and no longer belong to any Profile, so they are neither updated nor deleted by the Profile controller anymore, also not by a new Profile with the same name. Such a Profile creates its own bindings next to them; the Target controller deploys each Release once and reports the second binding as filtered (see [Deduplication by priority](../adrs/004-Unique-Release-Name.md#deduplication-by-priority)). Delete the orphaned bindings by hand once they are no longer needed.
+`kubectl delete profile <name> --cascade=orphan` keeps the bindings deployed without an owner. No Profile updates or deletes them anymore, so delete them by hand once they are no longer needed.
 
 ## Relationship to Other Controllers
 

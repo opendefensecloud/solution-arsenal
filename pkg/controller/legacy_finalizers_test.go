@@ -5,7 +5,6 @@ package controller
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
@@ -70,16 +69,16 @@ var _ = Describe("own finalizers", func() {
 
 	// An earlier version can add its finalizer at any time before it stops, also after this
 	// version started, so the finalizer is removed when the object is deleted.
-	DescribeTable("do not block the deletion of objects an earlier version created",
+	DescribeTable("are removed from objects an earlier version created",
 		func(newObject func() client.Object, finalizer string) {
 			obj := newObject()
 			obj.SetFinalizers([]string{finalizer})
 			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 
-			Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
-			Eventually(func() bool {
-				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj))
-			}, eventuallyTimeout).Should(BeTrue())
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+				g.Expect(obj.GetFinalizers()).NotTo(ContainElement(finalizer))
+			}, eventuallyTimeout).Should(Succeed())
 		},
 		entries,
 	)

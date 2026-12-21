@@ -25,7 +25,7 @@ Referenced ComponentVersions, Releases and Registries are now protected by a fin
 
 RegistryBindings, ComponentVersions, Releases, ReleaseBindings and Profiles no longer get a finalizer of their own (`solar.opendefense.cloud/<kind>-finalizer`). During the upgrade:
 
-- **Existing objects keep these finalizers until they are deleted.** The controller manager then removes them, also from objects already stuck in `Terminating`. Nothing has to be done. Without the Helm chart, the controller manager's role needs `patch` on `registrybindings` for this, as in `charts/solar/files/role.yaml`.
+- **The controller manager removes these finalizers from all existing objects**, also from objects already stuck in `Terminating`. Nothing has to be done. A later release stops removing them, so upgrade through this release instead of skipping it. Without the Helm chart, the controller manager's role needs `patch` on `registrybindings` for this, as in `charts/solar/files/role.yaml`.
 - **Deleting a Profile no longer waits for its ReleaseBindings.** The Profile is gone at once, and the Kubernetes garbage collector deletes its bindings right after. `kubectl delete profile <name> --cascade=orphan` now keeps the bindings deployed, without an owner, once no pod of the earlier controller manager runs anymore: an earlier version still deletes them (see [Profile deletion](../developer-guide/controllers/profile_controller.md#deletion-behavior)).
 - **A rollback needs nothing.** Earlier versions add their finalizers back to every object they reconcile.
 
