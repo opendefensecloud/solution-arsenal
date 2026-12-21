@@ -750,7 +750,7 @@ var _ = Describe("solar", Ordered, func() {
 			cmd.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: solar.opendefense.cloud/v1alpha1
 kind: Target
 metadata:
-  name: %[2]s
+  name: %s
   labels:
     e2e: gc-probe
 spec:
@@ -760,14 +760,14 @@ spec:
 apiVersion: solar.opendefense.cloud/v1alpha1
 kind: Profile
 metadata:
-  name: %[1]s
+  name: %s
 spec:
   releaseRef:
     name: gc-probe-release
   targetSelector:
     matchLabels:
       e2e: gc-probe
-`, profile, target))
+`, target, profile))
 			_, err := run(cmd)
 			Expect(err).NotTo(HaveOccurred())
 
