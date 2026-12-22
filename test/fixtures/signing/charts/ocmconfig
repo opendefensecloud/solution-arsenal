@@ -1,0 +1,12 @@
+type: generic.config.ocm.software/v1
+configurations:
+  - type: oci.uploader.transfer.config.ocm.software/v1alpha1
+  - type: credentials.config.ocm.software/v1
+    consumers:
+      - identity:
+          type: OCIRegistry/v1
+          hostname: 172.30.255.200
+        credentials:
+          - type: OCICredentials/v1
+            username: admin
+            password: admin

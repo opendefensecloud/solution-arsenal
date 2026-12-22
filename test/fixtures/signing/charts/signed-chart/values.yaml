@@ -1,0 +1,4 @@
+image:
+  repository: library/alpine
+  tag: latest
+imagePullSecrets: []

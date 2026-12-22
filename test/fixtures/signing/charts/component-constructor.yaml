@@ -1,0 +1,13 @@
+components:
+  - name: opendefense.cloud/signed-helm-chart
+    version: "0.1.0"
+    provider:
+      name: opendefense.cloud
+    resources:
+      - name: signed-chart
+        type: helmChart
+        version: "0.1.0"
+        relation: external
+        access:
+          type: OCIImage/v1
+          imageReference: 172.30.255.200:443/charts/signed:0.1.0

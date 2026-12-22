@@ -19,9 +19,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	ociImageSpecV1 "github.com/opencontainers/image-spec/specs-go/v1"
+	"helm.sh/helm/v4/pkg/registry"
 	"ocm.software/open-component-model/bindings/go/blob"
 	"ocm.software/open-component-model/bindings/go/blob/inmemory"
 	descruntime "ocm.software/open-component-model/bindings/go/descriptor/runtime"
@@ -255,11 +257,20 @@ func (r *Repository) ChartArchive(ctx context.Context, desc *descruntime.Descrip
 		return nil, fmt.Errorf("failed to read manifest of resource %q: %w", res.Name, err)
 	}
 
-	if len(manifest.Layers) != 1 {
-		return nil, fmt.Errorf("expected exactly one layer in resource %q, got %d", res.Name, len(manifest.Layers))
+	if len(manifest.Layers) == 0 {
+		return nil, fmt.Errorf("expected at least one layer in resource %q, got 0", res.Name)
 	}
 
-	return fetchBlob(ctx, store, manifest.Layers[0])
+	chartLayerIndex := slices.IndexFunc(manifest.Layers, func(desc ociImageSpecV1.Descriptor) bool {
+		return desc.MediaType == registry.ChartLayerMediaType ||
+			desc.MediaType == registry.LegacyChartLayerMediaType
+	})
+
+	if chartLayerIndex < 0 {
+		return nil, fmt.Errorf("did not find expected helm chart content in resource %s manifests", res.Name)
+	}
+
+	return fetchBlob(ctx, store, manifest.Layers[chartLayerIndex])
 }
 
 // resourceContent reads a resource's raw blob, taking the local path for a
