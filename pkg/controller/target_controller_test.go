@@ -3354,6 +3354,16 @@ var _ = Describe("supersededBindings", func() {
 		Expect(superseded).To(BeEmpty())
 	})
 
+	It("groups bindings of a Profile UID per namespace", func() {
+		genuine := binding("genuine", t0, profileOwner("a"))
+		spoofed := binding("spoofed", t0.Add(time.Second), profileOwner("a"))
+		spoofed.Namespace = "other"
+
+		kept, superseded := supersededBindings([]solarv1alpha1.ReleaseBinding{genuine, spoofed})
+		Expect(names(kept)).To(ConsistOf("genuine", "spoofed"))
+		Expect(superseded).To(BeEmpty())
+	})
+
 	It("breaks a creation time tie by name", func() {
 		a := binding("a", t0, profileOwner("a"))
 		b := binding("b", t0, profileOwner("a"))

@@ -48,6 +48,9 @@ func TestSpecChangedPredicate(t *testing.T) {
 			if !update(func(o client.Object) { o.SetDeletionTimestamp(new(metav1.Now())) }) {
 				t.Fatal("a deletion timestamp change must pass")
 			}
+			if !update(func(o client.Object) { o.SetUID("recreated") }) {
+				t.Fatal("a recreation under the same name must pass")
+			}
 			if !p.Create(event.CreateEvent{Object: old}) || !p.Delete(event.DeleteEvent{Object: old}) {
 				t.Fatal("creates and deletes must pass")
 			}

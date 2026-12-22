@@ -926,16 +926,18 @@ func (r *TargetReconciler) setResolvedBindings(ctx context.Context, target *sola
 // supersededBindings keeps only the newest binding of each controlling Profile. A Profile
 // replaces a binding by creating the new one before deleting the old, so for a moment the
 // Target sees both; only the replacement counts. The newest wins, ties go to the higher name.
-// Bindings not controlled by a Profile are all kept.
+// Bindings not controlled by a Profile are all kept. An owner reference only names an
+// owner in the binding's own namespace, so bindings are grouped per namespace: a binding
+// in another namespace that claims the Profile's UID can't supersede the Profile's own.
 func supersededBindings(bindings []solarv1alpha1.ReleaseBinding) ([]solarv1alpha1.ReleaseBinding, []skippedRelease) {
-	newest := map[types.UID]*solarv1alpha1.ReleaseBinding{}
+	newest := map[profileKey]*solarv1alpha1.ReleaseBinding{}
 	for i := range bindings {
-		owner := controllingProfile(&bindings[i])
-		if owner == nil {
+		key, ok := controllingProfile(&bindings[i])
+		if !ok {
 			continue
 		}
-		if cur, ok := newest[owner.UID]; !ok || newerBinding(&bindings[i], cur) {
-			newest[owner.UID] = &bindings[i]
+		if cur, ok := newest[key]; !ok || newerBinding(&bindings[i], cur) {
+			newest[key] = &bindings[i]
 		}
 	}
 
@@ -943,8 +945,8 @@ func supersededBindings(bindings []solarv1alpha1.ReleaseBinding) ([]solarv1alpha
 	var superseded []skippedRelease
 	for i := range bindings {
 		rb := &bindings[i]
-		owner := controllingProfile(rb)
-		if owner == nil || newest[owner.UID] == rb {
+		key, ok := controllingProfile(rb)
+		if !ok || newest[key] == rb {
 			kept = append(kept, *rb)
 
 			continue
@@ -953,21 +955,27 @@ func supersededBindings(bindings []solarv1alpha1.ReleaseBinding) ([]solarv1alpha
 			bindingNamespace: rb.Namespace,
 			bindingName:      rb.Name,
 			message: fmt.Sprintf("binding %s/%s filtered: superseded by %s/%s of the same Profile",
-				rb.Namespace, rb.Name, newest[owner.UID].Namespace, newest[owner.UID].Name),
+				rb.Namespace, rb.Name, newest[key].Namespace, newest[key].Name),
 		})
 	}
 
 	return kept, superseded
 }
 
-// controllingProfile returns rb's controller reference if a Profile controls it.
-func controllingProfile(rb *solarv1alpha1.ReleaseBinding) *metav1.OwnerReference {
+// profileKey identifies a Profile by the namespace of its bindings and its UID.
+type profileKey struct {
+	namespace string
+	uid       types.UID
+}
+
+// controllingProfile returns the key of the Profile that controls rb, if one does.
+func controllingProfile(rb *solarv1alpha1.ReleaseBinding) (profileKey, bool) {
 	owner := metav1.GetControllerOf(rb)
 	if owner == nil || owner.Kind != "Profile" || !strings.HasPrefix(owner.APIVersion, solarv1alpha1.GroupName+"/") {
-		return nil
+		return profileKey{}, false
 	}
 
-	return owner
+	return profileKey{namespace: rb.Namespace, uid: owner.UID}, true
 }
 
 // newerBinding reports whether a was created after b; a creation time tie goes to the
