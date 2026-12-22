@@ -46,13 +46,15 @@ func renderArtifactDigestChangedPredicate() predicate.Predicate {
 	}
 }
 
-// releaseBindingSpecChangedPredicate drops ReleaseBinding updates that changed
-// neither the spec (generation) nor the deletion timestamp. The TargetReport
-// controller writes binding status, which must not re-render the Target.
-func releaseBindingSpecChangedPredicate() predicate.Predicate {
+// specChangedPredicate drops updates that changed neither the spec (generation) nor the
+// deletion timestamp, so status, finalizer and label writes on a referrer don't reconcile
+// the objects it references. The TargetReport controller writes ReleaseBinding status, for
+// example, which must not re-render the Target.
+func specChangedPredicate() predicate.Predicate {
 	return predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+				e.ObjectOld.GetUID() != e.ObjectNew.GetUID() ||
 				!e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	}

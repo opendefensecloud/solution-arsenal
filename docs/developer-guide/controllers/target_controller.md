@@ -12,7 +12,7 @@ For each Target, the controller:
 1. Resolves the render `Registry` referenced by `spec.renderRegistryRef`.
 2. Builds a pull-secret lookup by listing all `RegistryBinding` resources for the Target, resolving each bound Registry, and mapping `hostname` to `targetPullSecretName`. See [ADR 010](../adrs/010-registry-credentials.md).
 3. Collects all `ReleaseBinding` resources that reference the Target.
-4. Runs the release resolver to deduplicate releases by `uniqueName` (highest priority wins) and enforce anti-affinity rules. Sets the `ReleasesResolved` condition and records each binding's outcome in `status.resolvedBindings` (see [Resolved Bindings](#resolved-bindings)).
+4. Keeps only the newest of several bindings controlled by the same Profile, preferring a binding that is not being deleted: while a Profile replaces a binding, the old one still exists for a moment and is filtered as superseded. Then runs the release resolver to deduplicate releases by `uniqueName` (highest priority wins) and enforce anti-affinity rules. Sets the `ReleasesResolved` condition and records each binding's outcome in `status.resolvedBindings` (see [Resolved Bindings](#resolved-bindings)).
 5. Creates a per-release `RenderTask` for each accepted Release (Stage 1). Each resource's `PullSecretName` is populated from the pull-secret lookup by matching the resource's repository host.
 6. Once all release RenderTasks succeed, creates a bootstrap `RenderTask` that bundles all rendered release charts (Stage 2). Bootstrap releases use the render registry's `targetPullSecretName`.
 7. Creates a `RenderBinding` and a `RenderArtifact` for each successfully pushed chart, so a shared OCI tag is only deleted once no Target needs it. The binding is created first; see the [RenderArtifact controller](./renderartifact_controller.md).
@@ -136,7 +136,7 @@ each binding's `Deployed` condition from it, and the UI lists a Target's bound r
 | Binding | `uniqueName` | `desiredRevision` | `renderArtifact` | `filtered` | `message` |
 | ------- | ------------ | ----------------- | ---------------- | ---------- | --------- |
 | Accepted by the resolver | The bootstrap chart's key, the name the agent reports | The release chart's tag, `RenderTaskSpec.Tag` | The chart's `RenderArtifact` in the Target's namespace, which may not exist until it is rendered | | |
-| Filtered (`uniqueName` conflict, anti-affinity, invalid selector) | Set, if computed | | | `true` | Why it was filtered |
+| Filtered (superseded by a newer binding of the same Profile, `uniqueName` conflict, anti-affinity, invalid selector) | Set, if computed | | | `true` | Why it was filtered |
 | Unresolved (missing Release or ComponentVersion, or no ReferenceGrant for the ComponentVersion) | Empty | | | | What is missing |
 
 The list is written right after the resolver runs, before the per-release render loop, so the loop's early returns
@@ -211,8 +211,8 @@ A Release annotated `solar.opendefense.cloud/target-credential: "true"` receives
 | Watched Resource  | Mapping                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
 | `Target`          | Direct reconcile of the Target                                                                               |
-| `ReleaseBinding`  | Reconcile the Target referenced by the binding (resolves `spec.targetNamespace` for cross-namespace bindings). Updates pass only when the spec (generation) or the deletion timestamp changed, so the TargetReport controller's status writes don't re-render the Target |
-| `RegistryBinding` | Reconcile the Target referenced by the binding                                                               |
+| `ReleaseBinding`  | Reconcile the Target referenced by the binding (resolves `spec.targetRef.namespace` for cross-namespace bindings). Its spec is immutable, so updates pass only when deletion starts; the TargetReport controller's status writes don't re-render the Target |
+| `RegistryBinding` | Reconcile the Target referenced by the binding. Its spec is immutable, so updates pass only when deletion starts |
 | `RenderTask`      | Reconcile the owning Target (status change only)                                                             |
 | `Registry`        | Reconcile all Targets that reference the Registry                                                            |
 | `Release`         | Reconcile all Targets bound to the Release                                                                   |

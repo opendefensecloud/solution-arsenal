@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"go.opendefense.cloud/solar/api/solar"
 
@@ -80,9 +81,37 @@ var _ = Describe("RenderBinding REST", func() {
 			updated.Spec.OwnerName = ""
 
 			errs := updated.ValidateUpdate(context.Background(), old)
-			Expect(errs).NotTo(BeEmpty())
-			Expect(errs[0].Field).To(Equal("spec.ownerName"))
+			Expect(errs).To(ContainElement(And(
+				HaveField("Field", "spec.ownerName"), HaveField("Type", field.ErrorTypeRequired))))
 		})
+
+		It("accepts a changed registryRef", func() {
+			old := &solar.RenderBinding{Spec: validSpec()}
+			old.Spec.RegistryRef = &solar.ObjectReference{Name: "reg"}
+			updated := old.DeepCopy()
+			updated.Spec.RegistryRef = &solar.ObjectReference{Name: "other-reg", Namespace: "other"}
+			Expect(updated.ValidateUpdate(context.Background(), old)).To(BeEmpty())
+
+			updated.Spec.RegistryRef = nil
+			Expect(updated.ValidateUpdate(context.Background(), old)).To(BeEmpty())
+		})
+
+		DescribeTable("rejects a changed reference",
+			func(change func(*solar.RenderBindingSpec), path string) {
+				old := &solar.RenderBinding{Spec: validSpec()}
+				updated := old.DeepCopy()
+				change(&updated.Spec)
+
+				errs := updated.ValidateUpdate(context.Background(), old)
+				Expect(errs).To(HaveLen(1))
+				Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+				Expect(errs[0].Field).To(Equal(path))
+			},
+			Entry("renderArtifactRef", func(s *solar.RenderBindingSpec) { s.RenderArtifactRef.Name = "other" }, "spec.renderArtifactRef"),
+			Entry("ownerKind", func(s *solar.RenderBindingSpec) { s.OwnerKind = "Other" }, "spec.ownerKind"),
+			Entry("ownerName", func(s *solar.RenderBindingSpec) { s.OwnerName = "other" }, "spec.ownerName"),
+			Entry("ownerNamespace", func(s *solar.RenderBindingSpec) { s.OwnerNamespace = "other" }, "spec.ownerNamespace"),
+		)
 	})
 
 	Describe("ConvertToTable", func() {

@@ -11,14 +11,15 @@ import (
 // RenderBindingSpec links a consumer resource to a RenderArtifact for ref-counting.
 type RenderBindingSpec struct {
 	// RenderArtifactRef is the name of the RenderArtifact in the same namespace.
+	// RenderArtifactRef is immutable.
 	RenderArtifactRef corev1.LocalObjectReference `json:"renderArtifactRef"`
-	// OwnerKind is the kind of the consuming resource (e.g. "Target").
+	// OwnerKind is the kind of the consuming resource (e.g. "Target"). OwnerKind is immutable.
 	// +kubebuilder:validation:MinLength=1
 	OwnerKind string `json:"ownerKind"`
-	// OwnerName is the name of the consuming resource.
+	// OwnerName is the name of the consuming resource. OwnerName is immutable.
 	// +kubebuilder:validation:MinLength=1
 	OwnerName string `json:"ownerName"`
-	// OwnerNamespace is the namespace of the consuming resource.
+	// OwnerNamespace is the namespace of the consuming resource. OwnerNamespace is immutable.
 	// +kubebuilder:validation:MinLength=1
 	OwnerNamespace string `json:"ownerNamespace"`
 	// RegistryRef references the Registry this binding's owner currently resolves for

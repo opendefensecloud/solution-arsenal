@@ -7,6 +7,7 @@ import (
 	"context"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"go.opendefense.cloud/solar/api/solar"
 
@@ -25,10 +26,19 @@ var _ = Describe("ReleaseBinding REST", func() {
 			},
 		}
 
-		It("accepts an unchanged targetRef", func() {
+		It("accepts an update that keeps both references", func() {
+			updated := old.DeepCopy()
+			updated.Labels = map[string]string{"a": "b"}
+			Expect(updated.ValidateUpdate(context.Background(), old)).To(BeEmpty())
+		})
+
+		It("rejects a changed releaseRef", func() {
 			updated := old.DeepCopy()
 			updated.Spec.ReleaseRef.Name = "other-release"
-			Expect(updated.ValidateUpdate(context.Background(), old)).To(BeEmpty())
+			errs := updated.ValidateUpdate(context.Background(), old)
+			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
+			Expect(errs[0].Field).To(Equal("spec.releaseRef"))
 		})
 
 		It("rejects a changed targetRef.name", func() {
@@ -36,6 +46,7 @@ var _ = Describe("ReleaseBinding REST", func() {
 			updated.Spec.TargetRef.Name = "b"
 			errs := updated.ValidateUpdate(context.Background(), old)
 			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
 			Expect(errs[0].Field).To(Equal("spec.targetRef"))
 		})
 
@@ -44,6 +55,7 @@ var _ = Describe("ReleaseBinding REST", func() {
 			updated.Spec.TargetRef.Namespace = ""
 			errs := updated.ValidateUpdate(context.Background(), old)
 			Expect(errs).To(HaveLen(1))
+			Expect(errs[0].Type).To(Equal(field.ErrorTypeInvalid))
 			Expect(errs[0].Field).To(Equal("spec.targetRef"))
 		})
 

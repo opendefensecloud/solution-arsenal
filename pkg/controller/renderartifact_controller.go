@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -363,8 +364,8 @@ func (r *RenderArtifactReconciler) cleanupOCIArtifact(ctx context.Context, artif
 // a still-existing RenderBinding. Bindings that carry no RegistryRef are not candidates;
 // among the rest the lowest name wins, so repeated reconciles converge instead of flapping
 // between equally-valid choices.
-// Because this runs on every RenderBinding create/update/delete event (see
-// mapRenderBindingToArtifact), the artifact's pinned RegistryRef is always synced to a
+// Because this runs on every RenderBinding create, delete and registryRef change (see
+// mapRenderBindingToArtifact; the other references are immutable), the artifact's pinned RegistryRef is always synced to a
 // binding that exists, including immediately after the second-to-last binding is
 // removed, which is exactly the moment that matters: it leaves the artifact holding a
 // Registry reference that was valid for the binding that survives until the final
@@ -550,6 +551,7 @@ func (r *RenderArtifactReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&solarv1alpha1.RenderBinding{},
 			handler.EnqueueRequestsFromMapFunc(mapRenderBindingToArtifact),
+			builder.WithPredicates(specChangedPredicate()),
 		).
 		Complete(r)
 }

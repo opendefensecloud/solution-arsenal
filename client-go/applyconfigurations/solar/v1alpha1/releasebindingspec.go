@@ -21,6 +21,7 @@ type ReleaseBindingSpecApplyConfiguration struct {
 	// TargetRef is immutable.
 	TargetRef *ObjectReferenceApplyConfiguration `json:"targetRef,omitempty"`
 	// ReleaseRef references the Release to deploy.
+	// ReleaseRef is immutable.
 	ReleaseRef *v1.LocalObjectReference `json:"releaseRef,omitempty"`
 }
 

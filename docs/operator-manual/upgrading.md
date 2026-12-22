@@ -29,6 +29,10 @@ RegistryBindings, ComponentVersions, Releases, ReleaseBindings and Profiles no l
 - **Deleting a Profile no longer waits for its ReleaseBindings.** The Profile is gone at once, and the Kubernetes garbage collector deletes its bindings right after. `kubectl delete profile <name> --cascade=orphan` now keeps the bindings deployed, without an owner, once no pod of the earlier controller manager runs anymore: an earlier version still deletes them (see [Profile deletion](../developer-guide/controllers/profile_controller.md#deletion-behavior)).
 - **A rollback needs nothing.** Earlier versions add their finalizers back to every object they reconcile.
 
+The references of bindings can no longer be changed in place (see [API reference](../user-guide/api-reference.md)). An update that changes one is rejected with `Invalid` and "field is immutable". During the upgrade:
+
+- **Manifests that change a binding's reference fail to apply.** This affects `spec.releaseRef` and `spec.targetRef` of a `ReleaseBinding` and `spec.registryRef` and `spec.targetRef` of a `RegistryBinding`. To point a binding at another object, create a binding under a new name and delete the old one, or delete and recreate it. Bindings that a Profile manages are replaced by the controller manager; nothing has to be done for them.
+
 ## From v0.4.0 or earlier
 
 Release charts are now pinned by digest (see [Rendering Pipeline](../developer-guide/rendering-pipeline.md#stage-1-release-rendertasks)). This has two effects during the upgrade:

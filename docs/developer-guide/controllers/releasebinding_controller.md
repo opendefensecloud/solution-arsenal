@@ -34,7 +34,8 @@ writes only the `Granted` condition, and only on bindings whose `spec.targetRef.
 | `Granted` | `True` | `Granted` | A ReferenceGrant in the Target's namespace lets ReleaseBindings from this namespace reference Targets there |
 | `Granted` | `False` | `NotGranted` | No such grant exists; the Target controller ignores the binding |
 
-A same-namespace binding carries no `Granted` condition. The [TargetReport controller](./targetreport_controller.md) writes the `Deployed` condition, the flag conditions
+A same-namespace binding carries no `Granted` condition. `spec.targetRef` is immutable, so a binding never moves between
+the two cases. The [TargetReport controller](./targetreport_controller.md) writes the `Deployed` condition, the flag conditions
 (`RolledBack`, `Drifted`, `TestFailed`, `Verified`) and `status.deployment` from the bound Target's
 `status.resolvedBindings` and its `TargetReport`.
 
@@ -42,7 +43,8 @@ A same-namespace binding carries no `Granted` condition. The [TargetReport contr
 
 The ReleaseBinding controller is triggered when:
 
-- A `ReleaseBinding` resource is created, updated, or deleted.
+- A `ReleaseBinding` resource is created or deleted, or its deletion starts. Its spec is immutable; status writes, such
+  as the TargetReport controller's, don't trigger it.
 - A `ReferenceGrant` that lets ReleaseBindings reference Targets is created, updated, or deleted. It enqueues the
   ReleaseBindings in its `from` namespaces that point at Targets in the grant's namespace, so `Granted` follows the grant.
 

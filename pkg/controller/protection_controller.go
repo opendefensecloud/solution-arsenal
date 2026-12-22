@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -168,7 +169,7 @@ func (r *ProtectionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	for _, p := range protections() {
 		b := ctrl.NewControllerManagedBy(mgr).Named(p.name).For(p.newObject())
 		for _, ref := range p.referrers {
-			b = b.Watches(ref.object, enqueueReferenced(ref.refs))
+			b = b.Watches(ref.object, enqueueReferenced(ref.refs), builder.WithPredicates(specChangedPredicate()))
 		}
 		if err := b.Complete(reconcile.Func(func(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 			return r.reconcile(ctx, p, req.NamespacedName)

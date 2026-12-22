@@ -15,12 +15,13 @@ import (
 // RenderBindingSpec links a consumer resource to a RenderArtifact for ref-counting.
 type RenderBindingSpecApplyConfiguration struct {
 	// RenderArtifactRef is the name of the RenderArtifact in the same namespace.
+	// RenderArtifactRef is immutable.
 	RenderArtifactRef *v1.LocalObjectReference `json:"renderArtifactRef,omitempty"`
-	// OwnerKind is the kind of the consuming resource (e.g. "Target").
+	// OwnerKind is the kind of the consuming resource (e.g. "Target"). OwnerKind is immutable.
 	OwnerKind *string `json:"ownerKind,omitempty"`
-	// OwnerName is the name of the consuming resource.
+	// OwnerName is the name of the consuming resource. OwnerName is immutable.
 	OwnerName *string `json:"ownerName,omitempty"`
-	// OwnerNamespace is the namespace of the consuming resource.
+	// OwnerNamespace is the namespace of the consuming resource. OwnerNamespace is immutable.
 	OwnerNamespace *string `json:"ownerNamespace,omitempty"`
 	// RegistryRef references the Registry this binding's owner currently resolves for
 	// pushing the shared RenderArtifact. The RenderArtifact controller re-pins

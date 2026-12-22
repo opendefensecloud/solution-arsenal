@@ -4,38 +4,57 @@
 package controller
 
 import (
+	"fmt"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
 
-func TestReleaseBindingSpecChangedPredicate(t *testing.T) {
-	p := releaseBindingSpecChangedPredicate()
-	old := &solarv1alpha1.ReleaseBinding{Name: "b", Generation: 1}
+func TestSpecChangedPredicate(t *testing.T) {
+	p := specChangedPredicate()
+	for _, old := range []client.Object{
+		&solarv1alpha1.ReleaseBinding{Name: "b", Generation: 1},
+		&solarv1alpha1.RegistryBinding{Name: "b", Generation: 1},
+		&solarv1alpha1.RenderBinding{Name: "b", Generation: 1},
+	} {
+		t.Run(fmt.Sprintf("%T", old), func(t *testing.T) {
+			update := func(change func(client.Object)) bool {
+				changed := old.DeepCopyObject().(client.Object)
+				change(changed)
 
-	statusOnly := old.DeepCopy()
-	statusOnly.Status.Conditions = []metav1.Condition{{Type: solarv1alpha1.ConditionTypeDeployed}}
-	if p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: statusOnly}) {
-		t.Fatal("a status-only update must not pass")
-	}
+				return p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: changed})
+			}
 
-	specChange := old.DeepCopy()
-	specChange.Generation = 2
-	if !p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: specChange}) {
-		t.Fatal("a generation change must pass")
-	}
-
-	deleting := old.DeepCopy()
-	deleting.DeletionTimestamp = new(metav1.Now())
-	if !p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: deleting}) {
-		t.Fatal("a deletion timestamp change must pass")
-	}
-
-	if !p.Create(event.CreateEvent{Object: old}) || !p.Delete(event.DeleteEvent{Object: old}) {
-		t.Fatal("creates and deletes must pass")
+			if update(func(o client.Object) {
+				if rb, ok := o.(*solarv1alpha1.ReleaseBinding); ok {
+					rb.Status.Conditions = []metav1.Condition{{Type: solarv1alpha1.ConditionTypeDeployed}}
+				}
+			}) {
+				t.Fatal("a status-only update must not pass")
+			}
+			if update(func(o client.Object) { o.SetFinalizers([]string{"x"}) }) {
+				t.Fatal("a finalizer-only update must not pass")
+			}
+			if update(func(o client.Object) { o.SetLabels(map[string]string{"a": "b"}) }) {
+				t.Fatal("a labels-only update must not pass")
+			}
+			if !update(func(o client.Object) { o.SetGeneration(2) }) {
+				t.Fatal("a generation change must pass")
+			}
+			if !update(func(o client.Object) { o.SetDeletionTimestamp(new(metav1.Now())) }) {
+				t.Fatal("a deletion timestamp change must pass")
+			}
+			if !update(func(o client.Object) { o.SetUID("recreated") }) {
+				t.Fatal("a recreation under the same name must pass")
+			}
+			if !p.Create(event.CreateEvent{Object: old}) || !p.Delete(event.DeleteEvent{Object: old}) {
+				t.Fatal("creates and deletes must pass")
+			}
+		})
 	}
 }
 
