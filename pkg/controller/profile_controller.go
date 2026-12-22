@@ -239,28 +239,28 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// changed Profile releaseRef replaces the binding: the new one is created before the old
 	// one is deleted, so the Target never renders without a binding. Of several live bindings
 	// for the current Release, which a retry reading a stale cache can create, the newest is
-	// kept, the one the Target controller uses too (supersededBindings).
+	// kept, the one the Target controller uses too (supersededBindings). A terminating
+	// binding never counts as current, so switching back while it is held still gets a
+	// live replacement before the other binding goes.
 	for key, target := range desiredTargets {
-		var current bool
 		var keep *solarv1alpha1.ReleaseBinding
 		var stale []*solarv1alpha1.ReleaseBinding
 		for _, rb := range existingByKey[key] {
 			switch {
 			case !rb.DeletionTimestamp.IsZero():
-				current = current || rb.Spec.ReleaseRef == profile.Spec.ReleaseRef
 			case rb.Spec.ReleaseRef != profile.Spec.ReleaseRef:
 				stale = append(stale, rb)
 			case keep == nil || newerBinding(rb, keep):
 				if keep != nil {
 					stale = append(stale, keep)
 				}
-				keep, current = rb, true
+				keep = rb
 			default:
 				stale = append(stale, rb)
 			}
 		}
 
-		if current {
+		if keep != nil {
 			if err := r.deleteStaleBindings(ctx, profile, key, stale); err != nil {
 				return ctrl.Result{}, err
 			}

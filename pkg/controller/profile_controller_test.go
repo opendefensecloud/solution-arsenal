@@ -399,6 +399,65 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				Consistently(func(g Gomega) { held(g, r2) }, consistentlyDuration).Should(Succeed())
 			})
 
+			It("keeps a live binding when switching back while the original one terminates", func() {
+				r1 := createRelease("rr-back-r1")
+				r2 := createRelease("rr-back-r2")
+				target := newTarget("rr-back-target", map[string]string{"env": "rr-back"})
+				Expect(k8sClient.Create(ctx, target)).To(Succeed())
+				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, target)) })
+
+				profile := newProfile("rr-back-profile", map[string]string{"env": "rr-back"})
+				profile.Spec.ReleaseRef.Name = r1.Name
+				Expect(k8sClient.Create(ctx, profile)).To(Succeed())
+				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, profile)) })
+
+				var original solarv1alpha1.ReleaseBinding
+				Eventually(func(g Gomega) {
+					bindings := listOwnedBindings(profile.Name)
+					g.Expect(bindings).To(HaveLen(1))
+					original = bindings[0]
+				}, eventuallyTimeout).Should(Succeed())
+
+				// Hold the original r1 binding in deletion once the switch to r2 deletes it.
+				const testBlocker = "test.solar/blocker"
+				blockerAdded := original.DeepCopy()
+				blockerAdded.Finalizers = append(blockerAdded.Finalizers, testBlocker)
+				Expect(k8sClient.Patch(ctx, blockerAdded, client.MergeFrom(&original))).To(Succeed())
+				wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
+				DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Patch(ctx, blockerAdded, wipeFinalizers)) })
+
+				// live returns the owned bindings that aren't being deleted.
+				live := func() []solarv1alpha1.ReleaseBinding {
+					var out []solarv1alpha1.ReleaseBinding
+					for _, rb := range listOwnedBindings(profile.Name) {
+						if rb.DeletionTimestamp == nil {
+							out = append(out, rb)
+						}
+					}
+
+					return out
+				}
+
+				switchRelease(profile, r2.Name)
+				Eventually(func(g Gomega) {
+					g.Expect(live()).To(ConsistOf(HaveField("Spec.ReleaseRef.Name", r2.Name)))
+				}, eventuallyTimeout).Should(Succeed())
+
+				switchRelease(profile, r1.Name)
+				Eventually(func(g Gomega) {
+					g.Expect(live()).To(ConsistOf(And(
+						HaveField("Spec.ReleaseRef.Name", r1.Name),
+						Not(HaveField("Name", original.Name)))))
+				}, eventuallyTimeout).Should(Succeed())
+
+				Expect(k8sClient.Patch(ctx, blockerAdded, wipeFinalizers)).To(Succeed())
+				Eventually(func(g Gomega) {
+					bindings := listOwnedBindings(profile.Name)
+					g.Expect(bindings).To(HaveLen(1))
+					g.Expect(bindings[0].Spec.ReleaseRef.Name).To(Equal(r1.Name))
+				}, eventuallyTimeout).Should(Succeed())
+			})
+
 			It("holds the old Release while another Profile still references it", func() {
 				r1 := createRelease("rr-shared-r1")
 				r2 := createRelease("rr-shared-r2")
