@@ -5,7 +5,7 @@ weight: 10
 
 ## Overview
 
-The ComponentVersion controller manages the self-finalizer on each `ComponentVersion` and maintains its `Available` condition by re-checking the backing descriptor manifest in its registry.
+The ComponentVersion controller maintains the `Available` condition of each `ComponentVersion` by re-checking the backing descriptor manifest in its registry.
 
 ## Architecture
 
@@ -18,14 +18,6 @@ flowchart TD
 
     Ctrl -->|reconciles| CV
 ```
-
-## Finalizers
-
-| Finalizer | On resource | Purpose |
-|---|---|---|
-| `solar.opendefense.cloud/componentversion-finalizer` | ComponentVersion | Allows controllers to observe deletion before the object is garbage-collected |
-
-On deletion, the controller removes `solar.opendefense.cloud/componentversion-finalizer` from the ComponentVersion, allowing it to be garbage-collected.
 
 ## Availability
 
@@ -59,7 +51,6 @@ The ComponentVersion controller is triggered when:
 ```mermaid
 flowchart LR
     Release -->|references| ComponentVersion
-    ReleaseCtrl[Release Controller] -->|protects| ComponentVersion
 ```
 
-ComponentVersions are themselves protected from deletion by the Release controller: a ComponentVersion cannot be deleted while a Release references it. Once the last Release is removed, the ComponentVersion can be deleted.
+A ComponentVersion cannot be deleted while a Release references it, see [Deletion protection](../deletion-protection.md).

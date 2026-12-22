@@ -12,7 +12,7 @@ Together they form a reference count. The controller:
 1. Populates `status.chartURL` from the artifact's push coordinates.
 2. Keeps `spec.registryRef` pinned to a Registry that a surviving RenderBinding still names.
 3. Records the chart's manifest digest in `status.digest` (see [Chart Digest](#chart-digest)).
-4. Deletes the OCI tag from the registry once the last RenderBinding referencing the artifact is gone, then removes its own finalizer so the object can be garbage-collected.
+4. Attempts OCI tag cleanup once the last RenderBinding is gone, then removes its finalizer if cleanup succeeds or must be skipped.
 
 Without this reference count, deleting one Target would delete OCI tags that another Target is still deploying from.
 
@@ -72,8 +72,8 @@ stateDiagram-v2
     Terminating --> KeepTag: a binding still exists
     Terminating --> CleanupOCI: no bindings
     KeepTag --> [*]
-    CleanupOCI --> RemoveFinalizer: tag deleted (or already absent)
-    CleanupOCI --> Stuck: delete failed
+    CleanupOCI --> RemoveFinalizer: tag deleted, tag absent, or cleanup skipped
+    CleanupOCI --> Stuck: other cleanup failure
     RemoveFinalizer --> [*]
     Stuck --> CleanupOCI: retry
 ```
@@ -86,22 +86,26 @@ When no bindings remain, the controller deletes the RenderArtifact itself; its o
 |---|---|---|
 | `solar.opendefense.cloud/render-artifact-finalizer` | RenderArtifact | Holds the object open so the OCI tag can be deleted before the object disappears |
 
-Cleanup failures are deliberately *not* swallowed. The controller returns the error, which keeps the finalizer in place and leaves the object visible in a terminating state, and it records both a status condition and a Warning event so the cause is discoverable with `kubectl describe`.
+If the pinned Kubernetes `Registry` is missing or no `ReferenceGrant` permits cross-namespace access, the controller releases the finalizer without deleting the OCI tag. Without a grant it does not look up the Registry. Confirm the tag is unused before removing it manually.
+
+Other cleanup failures keep the finalizer in place. The controller returns the error, leaves the object visible in a terminating state, and records a status condition and a Warning event.
 
 | Condition | Status | Reason | Meaning |
 |---|---|---|---|
-| `OCICleanup` | `False` | `AuthFailed` | Registry, ReferenceGrant, or push Secret could not be resolved |
+| `OCICleanup` | `False` | `AuthFailed` | Registry, grant, or push Secret lookup failed, or the Registry hostname did not match |
 | `OCICleanup` | `False` | `DeleteFailed` | The registry rejected the tag deletion |
 
 | Event | Type | When |
 |---|---|---|
 | `OCICleanupSucceeded` | Normal | Tag deleted |
 | `OCICleanupSkipped` | Normal | Object is terminating but a RenderBinding still references it |
+| `OCICleanupRegistryMissing` | Warning | Pinned Registry is gone; the OCI tag may remain |
+| `OCICleanupNotGranted` | Warning | No ReferenceGrant permits access to the pinned Registry; the OCI tag may remain |
 | `OCICleanupFailed` | Warning | Auth resolution or tag deletion failed |
 
 A tag that is already absent (registry returns `404`) counts as success. Tag deletion is given a 30-second timeout.
 
-A stuck RenderArtifact does not resolve itself and does not time out. Because the reconcile returns an error, controller-runtime retries it with its default exponential backoff, so fixing the underlying cause — restoring the Registry or its Secret, repairing the ReferenceGrant, making the registry reachable — is enough for the next retry to complete the cleanup and let the object go. `kubectl describe renderartifact <name>` shows the `OCICleanup` condition and the `OCICleanupFailed` events explaining which of those it is. Removing the finalizer by hand also releases the object, at the cost of leaving the tag orphaned in the registry.
+A stuck RenderArtifact does not time out. The controller retries with exponential backoff; restoring the push Secret or making the registry reachable can let cleanup finish. `kubectl describe renderartifact <name>` shows the `OCICleanup` condition and the `OCICleanupFailed` events. Removing the finalizer by hand also releases the object, but may leave the tag orphaned.
 
 ## Chart Digest
 

@@ -264,7 +264,7 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			}
 		)
 
-		It("adds profileFinalizer to Profile and releaseRefFinalizer to Release", func() {
+		It("adds releaseRefFinalizer to the referenced Release", func() {
 			release := validRelease("dp-prof-release-fin")
 			Expect(k8sClient.Create(ctx, release)).To(Succeed())
 			DeferCleanup(func() {
@@ -283,10 +283,6 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			})
 
 			Eventually(func(g Gomega) {
-				updatedProfile := &solarv1alpha1.Profile{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), updatedProfile)).To(Succeed())
-				g.Expect(updatedProfile.Finalizers).To(ContainElement(profileFinalizer))
-
 				updatedRelease := &solarv1alpha1.Release{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updatedRelease)).To(Succeed())
 				g.Expect(updatedRelease.Finalizers).To(ContainElement(releaseRefFinalizer))
@@ -317,8 +313,8 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				g.Expect(updated.DeletionTimestamp).NotTo(BeNil())
 			}, consistentlyDuration).Should(Succeed())
 
-			// Delete Profile — controller removes releaseRefFinalizer from Release,
-			// then removes profileFinalizer, unblocking Release deletion.
+			// Delete Profile — the protection controller removes releaseRefFinalizer from the
+			// Release, unblocking its deletion.
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, profile))).To(Succeed())
 
 			Eventually(func() bool {
@@ -442,7 +438,6 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				Eventually(func(g Gomega) {
 					bindings = listOwnedBindings(profile.Name)
 					g.Expect(bindings).To(HaveLen(1))
-					g.Expect(bindings[0].Finalizers).To(ContainElement(releaseBindingFinalizer))
 				}, eventuallyTimeout).Should(Succeed())
 
 				// Hold the binding in deleting state while it still references r1.
@@ -483,13 +478,10 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			})
 		})
 
-		It("blocks Profile deletion until owned ReleaseBinding is fully removed from API", func() {
-			// The Profile controller must keep profile-finalizer (stay blocked) until every owned
-			// ReleaseBinding is completely gone from the API. While any binding still exists, the
-			// Release must also remain protected. We use a test-only blocker finalizer on the binding
-			// to hold it in the deleting state and assert both invariants for the full Consistently
-			// window before releasing control.
-			release := validRelease("dp-prof-gc-window-release")
+		It("leaves owned ReleaseBindings to garbage collection, which keep the Release protected", func() {
+			// envtest runs no garbage collector, so the binding outlives its Profile here.
+			// In a cluster, garbage collection deletes it via its owner reference.
+			release := validRelease("dp-prof-gc-release")
 			Expect(k8sClient.Create(ctx, release)).To(Succeed())
 			DeferCleanup(func() {
 				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
@@ -497,79 +489,36 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, release))
 			})
 
-			target := newTarget("dp-prof-gc-window-target", map[string]string{"env": "dp-gc-window"})
+			target := newTarget("dp-prof-gc-target", map[string]string{"env": "dp-gc"})
 			Expect(k8sClient.Create(ctx, target)).To(Succeed())
 			DeferCleanup(func() { _ = client.IgnoreNotFound(k8sClient.Delete(ctx, target)) })
 
-			profile := newProfile("dp-prof-gc-window", map[string]string{"env": "dp-gc-window"})
+			profile := newProfile("dp-prof-gc", map[string]string{"env": "dp-gc"})
 			profile.Spec.ReleaseRef.Name = release.Name
 			Expect(k8sClient.Create(ctx, profile)).To(Succeed())
 
-			// Wait for the owned ReleaseBinding and release-ref to be established.
-			var bindingKey types.NamespacedName
+			var binding solarv1alpha1.ReleaseBinding
 			Eventually(func(g Gomega) {
 				bindings := listOwnedBindings(profile.Name)
 				g.Expect(bindings).To(HaveLen(1))
-				bindingKey = client.ObjectKeyFromObject(&bindings[0])
-
-				updated := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(releaseRefFinalizer))
+				binding = bindings[0]
 			}, eventuallyTimeout).Should(Succeed())
 
-			// Add a test-only blocker finalizer to hold the binding in deleting state.
-			// This lets us assert profile and release invariants during the blocked window.
-			const testBlocker = "test.solar/blocker"
-			binding := &solarv1alpha1.ReleaseBinding{}
-			Expect(k8sClient.Get(ctx, bindingKey, binding)).To(Succeed())
-			blockerAdded := binding.DeepCopy()
-			blockerAdded.Finalizers = append(blockerAdded.Finalizers, testBlocker)
-			Expect(k8sClient.Patch(ctx, blockerAdded, client.MergeFrom(binding))).To(Succeed())
-			DeferCleanup(func() {
-				wipeFinalizers := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, blockerAdded, wipeFinalizers))
-			})
+			Expect(k8sClient.Delete(ctx, profile)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), &solarv1alpha1.Profile{}))
+			}, eventuallyTimeout).Should(BeTrue())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&binding), &solarv1alpha1.ReleaseBinding{})).To(Succeed(),
+				"the Profile controller must not delete the binding itself")
 
-			// Delete the Profile.
-			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, profile))).To(Succeed())
-
-			// Wait for Profile to enter deletion (DeletionTimestamp set).
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.Profile{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), updated)).To(Succeed())
-				g.Expect(updated.DeletionTimestamp).NotTo(BeNil())
-			}, eventuallyTimeout).Should(Succeed())
-
-			// For the full Consistently window: Profile must stay blocked (profile-finalizer present)
-			// and Release must remain protected (release-ref present) while binding is alive.
+			// The binding still references the Release.
+			Expect(k8sClient.Delete(ctx, release)).To(Succeed())
 			Consistently(func(g Gomega) {
-				updatedProfile := &solarv1alpha1.Profile{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), updatedProfile)).To(Succeed())
-				g.Expect(updatedProfile.Finalizers).To(ContainElement(profileFinalizer),
-					"Profile must keep profile-finalizer while owned ReleaseBinding still exists")
-
-				updatedRelease := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updatedRelease)).To(Succeed())
-				g.Expect(updatedRelease.Finalizers).To(ContainElement(releaseRefFinalizer),
-					"Release must keep release-ref while owned ReleaseBinding still exists")
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), &solarv1alpha1.Release{})).To(Succeed())
 			}, consistentlyDuration).Should(Succeed())
 
-			// Remove the blocker — binding is now fully deleted.
-			bindingDeleting := &solarv1alpha1.ReleaseBinding{}
-			Expect(k8sClient.Get(ctx, bindingKey, bindingDeleting)).To(Succeed())
-			bindingWithoutBlocker := bindingDeleting.DeepCopy()
-			bindingWithoutBlocker.Finalizers = slices.DeleteFunc(bindingWithoutBlocker.Finalizers,
-				func(s string) bool { return s == testBlocker })
-			Expect(k8sClient.Patch(ctx, bindingWithoutBlocker, client.MergeFrom(bindingDeleting))).To(Succeed())
-
-			// Profile must eventually complete deletion (fully removed from API).
-			Eventually(func() bool {
-				err := k8sClient.Get(ctx, client.ObjectKeyFromObject(profile), &solarv1alpha1.Profile{})
-				return apierrors.IsNotFound(err)
-			}, eventuallyTimeout).Should(BeTrue())
-
-			// Release must eventually be unprotected.
-			Expect(k8sClient.Delete(ctx, release)).To(Succeed())
+			// What garbage collection does in a cluster.
+			Expect(k8sClient.Delete(ctx, &binding)).To(Succeed())
 			Eventually(func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), &solarv1alpha1.Release{}))
 			}, eventuallyTimeout).Should(BeTrue())

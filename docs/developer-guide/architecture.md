@@ -151,12 +151,11 @@ graph TB
 ## Controllers
 
 - [Rendering pipeline](./rendering-pipeline.md) — how Targets, Releases, and RenderTasks produce deployable Helm charts
-- [ComponentVersion controller](./controllers/componentversion_controller.md) — self-finalizer on ComponentVersions so their deletion is observable
+- [ComponentVersion controller](./controllers/componentversion_controller.md) — `Available` condition of ComponentVersions
 - [Release controller](./controllers/release_controller.md) — validates Release → ComponentVersion references
 - [ReleaseBinding controller](./controllers/releasebinding_controller.md) — `Granted` condition of cross-namespace bindings
 - [Profile controller](./controllers/profile_controller.md) — automates ReleaseBinding creation via label selectors
 - [Target controller](./controllers/target_controller.md) — orchestrates the rendering pipeline per target cluster
-- [RegistryBinding controller](./controllers/registrybinding_controller.md) — finalizer of RegistryBindings
 - [Deletion protection](./deletion-protection.md) — keeps referenced ComponentVersions, Releases and Registries from being deleted
 - [RenderTask controller](./controllers/rendertask_controller.md) — lifecycle of individual RenderTask resources
 - [RenderArtifact controller](./controllers/renderartifact_controller.md) — reference counting and OCI tag cleanup for pushed charts

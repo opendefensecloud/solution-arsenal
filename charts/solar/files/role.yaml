@@ -69,26 +69,12 @@ rules:
   resources:
   - componentversions
   - profiles
-  - registrybindings
   verbs:
   - get
   - list
   - patch
   - update
   - watch
-- apiGroups:
-  - solar.opendefense.cloud
-  resources:
-  - componentversions/finalizers
-  - profiles/finalizers
-  - registrybindings/finalizers
-  - releasebindings/finalizers
-  - releases/finalizers
-  - renderartifacts/finalizers
-  - rendertasks/finalizers
-  - targets/finalizers
-  verbs:
-  - update
 - apiGroups:
   - solar.opendefense.cloud
   resources:
@@ -106,6 +92,15 @@ rules:
 - apiGroups:
   - solar.opendefense.cloud
   resources:
+  - profiles/finalizers
+  - renderartifacts/finalizers
+  - rendertasks/finalizers
+  - targets/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - solar.opendefense.cloud
+  resources:
   - referencegrants
   verbs:
   - get
@@ -115,6 +110,7 @@ rules:
   - solar.opendefense.cloud
   resources:
   - registries
+  - registrybindings
   verbs:
   - get
   - list

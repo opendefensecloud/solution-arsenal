@@ -16,7 +16,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -83,41 +82,6 @@ var _ = Describe("ComponentVersionReconciler", Ordered, func() {
 			}
 		}
 	)
-
-	Describe("self-finalizer", func() {
-		It("adds componentVersionFinalizer to a live ComponentVersion", func() {
-			cv := validCV("cvf-cv-add", "example.com/cvf")
-			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
-			DeferCleanup(func() {
-				patch := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/metadata/finalizers","value":[]}]`))
-				_ = client.IgnoreNotFound(k8sClient.Patch(ctx, cv, patch))
-				_ = client.IgnoreNotFound(k8sClient.Delete(ctx, cv))
-			})
-
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.ComponentVersion{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(componentVersionFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-		})
-
-		It("removes componentVersionFinalizer when the ComponentVersion is deleted", func() {
-			cv := validCV("cvf-cv-del", "example.com/cvf")
-			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
-
-			Eventually(func(g Gomega) {
-				updated := &solarv1alpha1.ComponentVersion{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), updated)).To(Succeed())
-				g.Expect(updated.Finalizers).To(ContainElement(componentVersionFinalizer))
-			}, eventuallyTimeout).Should(Succeed())
-
-			Expect(k8sClient.Delete(ctx, cv)).To(Succeed())
-
-			Eventually(func() bool {
-				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), &solarv1alpha1.ComponentVersion{}))
-			}, eventuallyTimeout).Should(BeTrue())
-		})
-	})
 
 	Describe("availability", func() {
 		const component = "example.com/avail"

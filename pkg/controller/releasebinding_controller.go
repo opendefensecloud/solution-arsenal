@@ -6,7 +6,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -21,8 +20,8 @@ import (
 	solarv1alpha1 "go.opendefense.cloud/solar/api/solar/v1alpha1"
 )
 
-// ReleaseBindingReconciler manages the deletion-protection finalizer on the Release referenced
-// by each ReleaseBinding. This covers both Profile-created and manually created ReleaseBindings.
+// ReleaseBindingReconciler sets the Granted condition on ReleaseBindings whose targetRef
+// points into another namespace.
 type ReleaseBindingReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -33,7 +32,6 @@ type ReleaseBindingReconciler struct {
 }
 
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releasebindings,verbs=get;list;watch;update;patch
-//+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releasebindings/finalizers,verbs=update
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releasebindings/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=referencegrants,verbs=get;list;watch
 //+kubebuilder:rbac:groups=solar.opendefense.cloud,resources=releases,verbs=get;list;watch
@@ -56,39 +54,8 @@ func (r *ReleaseBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, fmt.Errorf("failed to get ReleaseBinding: %w", err)
 	}
 
-	// Handle deletion.
 	if !rb.DeletionTimestamp.IsZero() {
-		if slices.Contains(rb.Finalizers, releaseBindingFinalizer) {
-			latest := &solarv1alpha1.ReleaseBinding{}
-			if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get latest ReleaseBinding for finalizer removal: %w", err)
-			}
-			original := latest.DeepCopy()
-			latest.Finalizers = slices.DeleteFunc(latest.Finalizers, func(s string) bool { return s == releaseBindingFinalizer })
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to remove finalizer from ReleaseBinding: %w", err)
-			}
-		}
-
 		return ctrl.Result{}, nil
-	}
-
-	// Ensure self-finalizer exists.
-	if !slices.Contains(rb.Finalizers, releaseBindingFinalizer) {
-		latest := &solarv1alpha1.ReleaseBinding{}
-		if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get latest ReleaseBinding for finalizer addition: %w", err)
-		}
-		if !slices.Contains(latest.Finalizers, releaseBindingFinalizer) {
-			original := latest.DeepCopy()
-			latest.Finalizers = append(latest.Finalizers, releaseBindingFinalizer)
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to add finalizer to ReleaseBinding: %w", err)
-			}
-		}
-		// Patch wrote the server's response into latest; the cache may still hold the
-		// version before it, which would make the status write below conflict.
-		rb = latest
 	}
 
 	if err := r.syncGranted(ctx, rb); err != nil {

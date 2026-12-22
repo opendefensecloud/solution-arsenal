@@ -6,7 +6,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -120,7 +119,6 @@ type ProfileReconciler struct {
 //+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile evaluates the Profile's TargetSelector and ensures matching ReleaseBindings exist.
-// It also manages a deletion-protection finalizer on the referenced Release.
 func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 
@@ -140,65 +138,9 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, fmt.Errorf("failed to get Profile: %w", err)
 	}
 
-	// Handle deletion.
+	// Owned ReleaseBindings are deleted by garbage collection through their owner reference.
 	if !profile.DeletionTimestamp.IsZero() {
-		// Block until all owned ReleaseBindings are fully gone from the API before unprotecting
-		// the Release. This ensures the Release is never deletable while bindings still reference it.
-		// The Owns() watch in SetupWithManager re-triggers this reconcile when each binding is removed.
-		allBindings := &solarv1alpha1.ReleaseBindingList{}
-		if err := r.List(ctx, allBindings, client.InNamespace(profile.Namespace)); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to list owned ReleaseBindings for deletion: %w", err)
-		}
-		ownedBindings := &solarv1alpha1.ReleaseBindingList{}
-		for i := range allBindings.Items {
-			if metav1.IsControlledBy(&allBindings.Items[i], profile) {
-				ownedBindings.Items = append(ownedBindings.Items, allBindings.Items[i])
-			}
-		}
-
-		var ownedExist bool
-		for i := range ownedBindings.Items {
-			rb := &ownedBindings.Items[i]
-			ownedExist = true
-			if rb.DeletionTimestamp.IsZero() {
-				if err := r.Delete(ctx, rb); err != nil && !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("failed to delete owned ReleaseBinding during Profile deletion: %w", err)
-				}
-			}
-		}
-		if ownedExist {
-			// Re-triggered by Owns() watch when the last binding is fully removed.
-			return ctrl.Result{}, nil
-		}
-
-		if slices.Contains(profile.Finalizers, profileFinalizer) {
-			latest := &solarv1alpha1.Profile{}
-			if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get latest Profile for finalizer removal: %w", err)
-			}
-			original := latest.DeepCopy()
-			latest.Finalizers = slices.DeleteFunc(latest.Finalizers, func(s string) bool { return s == profileFinalizer })
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to remove finalizer from Profile: %w", err)
-			}
-		}
-
 		return ctrl.Result{}, nil
-	}
-
-	// Ensure self-finalizer exists.
-	if !slices.Contains(profile.Finalizers, profileFinalizer) {
-		latest := &solarv1alpha1.Profile{}
-		if err := r.Get(ctx, req.NamespacedName, latest); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get latest Profile for finalizer addition: %w", err)
-		}
-		if !slices.Contains(latest.Finalizers, profileFinalizer) {
-			original := latest.DeepCopy()
-			latest.Finalizers = append(latest.Finalizers, profileFinalizer)
-			if err := r.Patch(ctx, latest, client.MergeFrom(original)); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to add finalizer to Profile: %w", err)
-			}
-		}
 	}
 
 	// Evaluate TargetSelector against all Targets

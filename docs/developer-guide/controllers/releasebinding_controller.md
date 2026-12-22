@@ -24,14 +24,6 @@ flowchart TD
     Ctrl -->|writes Granted| RB
 ```
 
-## Finalizers
-
-| Finalizer | On resource | Purpose |
-|---|---|---|
-| `solar.opendefense.cloud/releasebinding-finalizer` | ReleaseBinding | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-
-On deletion, the controller removes `solar.opendefense.cloud/releasebinding-finalizer` from the ReleaseBinding, allowing it to be garbage-collected.
-
 ## Status
 
 `ReleaseBinding` has a `/status` subresource: updates to the main resource keep the stored status. This controller

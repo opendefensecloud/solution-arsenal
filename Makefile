@@ -20,7 +20,7 @@ COSIGN ?= $(LOCALGOBIN)/cosign
 # open-component-model monorepo, so it is provisioned by the ocm-cli target below
 # and OCM is pointed at it instead.
 OCM := $(LOCALGOBIN)/ocm2
-export OCM_VERSION ?= 0.26.0
+export OCM_VERSION ?= 0.27.0
 
 DOCKER ?= docker
 
@@ -66,7 +66,7 @@ export KIND_PROXY_PORT ?= 18080
 export KIND_PROXY_URL ?= http://127.0.0.1:$(KIND_PROXY_PORT)
 export KIND DOCKER KIND_RECREATE MAKE
 
-export CERTMANAGER_VERSION := v1.21.3
+export CERTMANAGER_VERSION := v1.22.0
 export TRUSTMANAGER_VERSION := v0.26.0
 export ZOT_VERSION := 0.1.116
 export CLOUD_PROVIDER_KIND_VERSION := v0.12.0
