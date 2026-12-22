@@ -79,6 +79,36 @@ var _ = Describe("ProfileReconciler", Ordered, func() {
 			Expect(bindings[0].Spec.ReleaseRef.Name).To(Equal("test-release"))
 		})
 
+		It("deletes a duplicate binding for the same Target and Release, keeping the newest", func() {
+			target := newTarget("target-dup", map[string]string{"env": "dup"})
+			Expect(k8sClient.Create(ctx, target)).To(Succeed())
+			profile := newProfile("profile-dup", map[string]string{"env": "dup"})
+			Expect(k8sClient.Create(ctx, profile)).To(Succeed())
+
+			var first solarv1alpha1.ReleaseBinding
+			Eventually(func(g Gomega) {
+				bindings := listOwnedBindings(profile.Name)
+				g.Expect(bindings).To(HaveLen(1))
+				first = bindings[0]
+			}, eventuallyTimeout).Should(Succeed())
+
+			// A retry whose cached List missed the first binding would create a second one. The
+			// name wins a creation time tie, so this one is the newest either way.
+			dup := &solarv1alpha1.ReleaseBinding{
+				Name:      "zzz-profile-dup",
+				Namespace: ns.Name,
+				Spec:      first.Spec,
+			}
+			dup.OwnerReferences = first.OwnerReferences
+			Eventually(func() error { return k8sClient.Create(ctx, dup) }, eventuallyTimeout).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				bindings := listOwnedBindings(profile.Name)
+				g.Expect(bindings).To(HaveLen(1))
+				g.Expect(bindings[0].Name).To(Equal(dup.Name))
+			}, eventuallyTimeout).Should(Succeed())
+		})
+
 		It("should create ReleaseBindings for all Targets when selector is empty", func() {
 			target1 := newTarget("target-all-1", map[string]string{"env": "prod"})
 			Expect(k8sClient.Create(ctx, target1)).To(Succeed())

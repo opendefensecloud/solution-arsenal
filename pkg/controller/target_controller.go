@@ -23,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -338,6 +339,7 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 	hint := ungrantedBindingsHint(ungranted)
+	bindings, superseded := supersededBindings(bindings)
 
 	bindingList := &solarv1alpha1.ReleaseBindingList{}
 	bindingList.Items = bindings
@@ -477,6 +479,7 @@ func (r *TargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// Resolve conflicts: deduplicate by uniqueName (priority wins) and apply anti-affinity rules.
 	var skipped []skippedRelease
 	releases, skipped = resolveReleaseConflicts(releases)
+	skipped = append(superseded, skipped...)
 
 	var agentCred *corev1.Secret
 	if r.AgentAPIServerURL != "" {
@@ -918,6 +921,63 @@ func (r *TargetReconciler) setResolvedBindings(ctx context.Context, target *sola
 	}
 
 	return nil
+}
+
+// supersededBindings keeps only the newest binding of each controlling Profile. A Profile
+// replaces a binding by creating the new one before deleting the old, so for a moment the
+// Target sees both; only the replacement counts. The newest wins, ties go to the higher name.
+// Bindings not controlled by a Profile are all kept.
+func supersededBindings(bindings []solarv1alpha1.ReleaseBinding) ([]solarv1alpha1.ReleaseBinding, []skippedRelease) {
+	newest := map[types.UID]*solarv1alpha1.ReleaseBinding{}
+	for i := range bindings {
+		owner := controllingProfile(&bindings[i])
+		if owner == nil {
+			continue
+		}
+		if cur, ok := newest[owner.UID]; !ok || newerBinding(&bindings[i], cur) {
+			newest[owner.UID] = &bindings[i]
+		}
+	}
+
+	var kept []solarv1alpha1.ReleaseBinding
+	var superseded []skippedRelease
+	for i := range bindings {
+		rb := &bindings[i]
+		owner := controllingProfile(rb)
+		if owner == nil || newest[owner.UID] == rb {
+			kept = append(kept, *rb)
+
+			continue
+		}
+		superseded = append(superseded, skippedRelease{
+			bindingNamespace: rb.Namespace,
+			bindingName:      rb.Name,
+			message: fmt.Sprintf("binding %s/%s filtered: superseded by %s/%s of the same Profile",
+				rb.Namespace, rb.Name, newest[owner.UID].Namespace, newest[owner.UID].Name),
+		})
+	}
+
+	return kept, superseded
+}
+
+// controllingProfile returns rb's controller reference if a Profile controls it.
+func controllingProfile(rb *solarv1alpha1.ReleaseBinding) *metav1.OwnerReference {
+	owner := metav1.GetControllerOf(rb)
+	if owner == nil || owner.Kind != "Profile" || !strings.HasPrefix(owner.APIVersion, solarv1alpha1.GroupName+"/") {
+		return nil
+	}
+
+	return owner
+}
+
+// newerBinding reports whether a was created after b; a creation time tie goes to the
+// higher name.
+func newerBinding(a, b *solarv1alpha1.ReleaseBinding) bool {
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return b.CreationTimestamp.Before(&a.CreationTimestamp)
+	}
+
+	return a.Name > b.Name
 }
 
 // resolveReleaseConflicts deduplicates releases by uniqueName (keeping the highest-priority

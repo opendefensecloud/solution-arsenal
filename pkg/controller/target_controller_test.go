@@ -3308,3 +3308,59 @@ var _ = Describe("mapRegistryBindingToTarget", func() {
 		))
 	})
 })
+
+var _ = Describe("supersededBindings", func() {
+	profileOwner := func(uid string) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{APIVersion: "solar.opendefense.cloud/v1alpha1", Kind: "Profile", Name: "p-" + uid, UID: types.UID(uid), Controller: new(true)}}
+	}
+	binding := func(name string, created time.Time, owners []metav1.OwnerReference) solarv1alpha1.ReleaseBinding {
+		return solarv1alpha1.ReleaseBinding{
+			Namespace:         "ns",
+			Name:              name,
+			CreationTimestamp: metav1.NewTime(created),
+			OwnerReferences:   owners,
+		}
+	}
+	names := func(bindings []solarv1alpha1.ReleaseBinding) []string {
+		var out []string
+		for _, b := range bindings {
+			out = append(out, b.Name)
+		}
+
+		return out
+	}
+	t0 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+
+	It("keeps only the newest binding of each controlling Profile", func() {
+		old := binding("old", t0, profileOwner("a"))
+		replacement := binding("replacement", t0.Add(time.Second), profileOwner("a"))
+		other := binding("other", t0, profileOwner("b"))
+		manual := binding("manual", t0, nil)
+
+		kept, superseded := supersededBindings([]solarv1alpha1.ReleaseBinding{replacement, old, other, manual})
+		Expect(names(kept)).To(ConsistOf("replacement", "other", "manual"))
+		Expect(superseded).To(HaveLen(1))
+		Expect(superseded[0].bindingName).To(Equal("old"))
+		Expect(superseded[0].message).To(ContainSubstring("superseded by ns/replacement"))
+	})
+
+	It("keeps all bindings of a controller that isn't a Profile", func() {
+		owner := []metav1.OwnerReference{{APIVersion: "example.com/v1", Kind: "App", Name: "app", UID: "app", Controller: new(true)}}
+		a := binding("a", t0, owner)
+		b := binding("b", t0.Add(time.Second), owner)
+
+		kept, superseded := supersededBindings([]solarv1alpha1.ReleaseBinding{a, b})
+		Expect(names(kept)).To(ConsistOf("a", "b"))
+		Expect(superseded).To(BeEmpty())
+	})
+
+	It("breaks a creation time tie by name", func() {
+		a := binding("a", t0, profileOwner("a"))
+		b := binding("b", t0, profileOwner("a"))
+
+		kept, _ := supersededBindings([]solarv1alpha1.ReleaseBinding{a, b})
+		Expect(names(kept)).To(Equal([]string{"b"}))
+		kept, _ = supersededBindings([]solarv1alpha1.ReleaseBinding{b, a})
+		Expect(names(kept)).To(Equal([]string{"b"}))
+	})
+})

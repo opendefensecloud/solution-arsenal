@@ -295,14 +295,25 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// Create ReleaseBindings for new matching targets. spec.releaseRef is immutable, so a
 	// changed Profile releaseRef replaces the binding: the new one is created before the old
-	// one is deleted, so the Target never renders without a binding.
+	// one is deleted, so the Target never renders without a binding. Of several live bindings
+	// for the current Release, which a retry reading a stale cache can create, the newest is
+	// kept, the one the Target controller uses too (supersededBindings).
 	for key, target := range desiredTargets {
 		var current bool
+		var keep *solarv1alpha1.ReleaseBinding
 		var stale []*solarv1alpha1.ReleaseBinding
 		for _, rb := range existingByKey[key] {
-			if rb.Spec.ReleaseRef == profile.Spec.ReleaseRef {
-				current = true
-			} else if rb.DeletionTimestamp.IsZero() {
+			switch {
+			case !rb.DeletionTimestamp.IsZero():
+				current = current || rb.Spec.ReleaseRef == profile.Spec.ReleaseRef
+			case rb.Spec.ReleaseRef != profile.Spec.ReleaseRef:
+				stale = append(stale, rb)
+			case keep == nil || newerBinding(rb, keep):
+				if keep != nil {
+					stale = append(stale, keep)
+				}
+				keep, current = rb, true
+			default:
 				stale = append(stale, rb)
 			}
 		}
@@ -363,7 +374,7 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 // deleteStaleBindings deletes the Profile's bindings for a Target that reference a Release
-// the Profile no longer references.
+// the Profile no longer references, or that duplicate the binding kept for the current one.
 func (r *ProfileReconciler) deleteStaleBindings(ctx context.Context, profile *solarv1alpha1.Profile, key string, stale []*solarv1alpha1.ReleaseBinding) error {
 	for _, rb := range stale {
 		ctrl.LoggerFrom(ctx).V(1).Info("Deleting ReleaseBinding for old Release", "key", key, "release", rb.Spec.ReleaseRef.Name)
