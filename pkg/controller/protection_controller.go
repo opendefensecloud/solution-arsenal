@@ -288,29 +288,3 @@ func enqueueReferenced(refs func(client.Object) []types.NamespacedName) handler.
 		},
 	}
 }
-
-// dropFinalizer removes finalizer from obj.
-func dropFinalizer(ctx context.Context, c client.Client, obj client.Object, finalizer string) error {
-	kept := slices.DeleteFunc(slices.Clone(obj.GetFinalizers()), func(s string) bool { return s == finalizer })
-	if err := patchFinalizers(ctx, c, obj, kept); err != nil {
-		return err
-	}
-	ctrl.LoggerFrom(ctx).V(1).Info("Removed protection finalizer", "finalizer", finalizer, "object", client.ObjectKeyFromObject(obj))
-
-	return nil
-}
-
-// patchFinalizers sets the finalizers of obj. The patch is locked to the version of obj
-// the caller looked at, so it conflicts, and the caller retries, if obj changed since.
-func patchFinalizers(ctx context.Context, c client.Client, obj client.Object, finalizers []string) error {
-	patched, ok := obj.DeepCopyObject().(client.Object)
-	if !ok {
-		return fmt.Errorf("cannot copy %T", obj)
-	}
-	patched.SetFinalizers(finalizers)
-	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{})); client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("failed to update the finalizers of %s: %w", client.ObjectKeyFromObject(obj), err)
-	}
-
-	return nil
-}

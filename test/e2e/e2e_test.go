@@ -733,6 +733,63 @@ var _ = Describe("solar", Ordered, func() {
 			}).Should(Succeed())
 		})
 
+		It("should garbage-collect a deleted Profile's ReleaseBindings", func() {
+			// The Target names a Registry that does not exist, so nothing is rendered for it.
+			const profile, target = "gc-probe", "gc-probe-target"
+			bindingsOfTarget := func() (string, error) {
+				return run(exec.Command(kubectlBinary, "get", "releasebindings", "-n", testns, "-o",
+					`jsonpath={range .items[?(@.spec.targetRef.name=="`+target+`")]}{.metadata.name}{"\n"}{end}`))
+			}
+			DeferCleanup(func() {
+				_, _ = run(exec.Command(kubectlBinary, "delete", "-n", testns, "--ignore-not-found",
+					"profile/"+profile, "target/"+target))
+			})
+
+			By("creating a Target and a Profile that matches it")
+			cmd := exec.Command(kubectlBinary, "apply", "-n", testns, "-f", "-")
+			cmd.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: solar.opendefense.cloud/v1alpha1
+kind: Target
+metadata:
+  name: %s
+  labels:
+    e2e: gc-probe
+spec:
+  renderRegistryRef:
+    name: gc-probe-registry
+---
+apiVersion: solar.opendefense.cloud/v1alpha1
+kind: Profile
+metadata:
+  name: %s
+spec:
+  releaseRef:
+    name: gc-probe-release
+  targetSelector:
+    matchLabels:
+      e2e: gc-probe
+`, target, profile))
+			_, err := run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+
+			By("waiting for the Profile controller to create the ReleaseBinding")
+			Eventually(func(g Gomega) {
+				output, err := bindingsOfTarget()
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).NotTo(BeEmpty())
+			}).Should(Succeed())
+
+			By("deleting the Profile")
+			_, err = run(exec.Command(kubectlBinary, "delete", "profile", profile, "-n", testns, "--wait=true", "--timeout=1m"))
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the garbage collector deleted the ReleaseBinding")
+			Eventually(func(g Gomega) {
+				output, err := bindingsOfTarget()
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(BeEmpty())
+			}).Should(Succeed())
+		})
+
 		It("should match a Target in another namespace via ReferenceGrant", func() {
 			By("creating a secondary namespace to host the cross-namespace target")
 			crossNs := fmt.Sprintf("%s-cross", testns)

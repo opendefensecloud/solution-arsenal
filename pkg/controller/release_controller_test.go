@@ -264,7 +264,7 @@ var _ = Describe("ReleaseReconciler", Ordered, func() {
 	})
 
 	Describe("deletion protection for ComponentVersion", func() {
-		It("adds releaseFinalizer to Release and componentVersionRefFinalizer to ComponentVersion", func() {
+		It("adds componentVersionRefFinalizer to the referenced ComponentVersion", func() {
 			cv := validComponentVersion("dp-cv-fin", ns)
 			Expect(k8sClient.Create(ctx, cv)).To(Succeed())
 			DeferCleanup(func() {
@@ -283,10 +283,6 @@ var _ = Describe("ReleaseReconciler", Ordered, func() {
 			})
 
 			Eventually(func(g Gomega) {
-				updatedRelease := &solarv1alpha1.Release{}
-				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(release), updatedRelease)).To(Succeed())
-				g.Expect(updatedRelease.Finalizers).To(ContainElement(releaseFinalizer))
-
 				updatedCV := &solarv1alpha1.ComponentVersion{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cv), updatedCV)).To(Succeed())
 				g.Expect(updatedCV.Finalizers).To(ContainElement(componentVersionRefFinalizer))
@@ -317,8 +313,8 @@ var _ = Describe("ReleaseReconciler", Ordered, func() {
 				g.Expect(updated.DeletionTimestamp).NotTo(BeNil())
 			}, consistentlyDuration).Should(Succeed())
 
-			// Delete the Release — controller removes componentVersionRefFinalizer from CV,
-			// then removes releaseFinalizer, unblocking CV deletion.
+			// Delete the Release — the protection controller removes componentVersionRefFinalizer
+			// from the CV, unblocking its deletion.
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, release))).To(Succeed())
 
 			Eventually(func() bool {

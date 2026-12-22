@@ -49,7 +49,6 @@ var (
 	renderArtifactReconciler   *RenderArtifactReconciler
 	componentVersionReconciler *ComponentVersionReconciler
 	releaseBindingReconciler   *ReleaseBindingReconciler
-	registryBindingReconciler  *RegistryBindingReconciler
 	targetReportReconciler     *TargetReportReconciler
 
 	// fakeTagDeleter is injected into RenderArtifactReconciler so tests can
@@ -185,11 +184,7 @@ var _ = BeforeSuite(func() {
 	}
 	Expect(releaseBindingReconciler.SetupWithManager(mgr)).To(Succeed())
 
-	registryBindingReconciler = &RegistryBindingReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-	}
-	Expect(registryBindingReconciler.SetupWithManager(mgr)).To(Succeed())
+	Expect(SetupLegacyFinalizerCleanup(mgr)).To(Succeed())
 
 	Expect((&ProtectionReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("protection-controller")}).SetupWithManager(mgr)).To(Succeed())
 
@@ -237,7 +232,6 @@ var _ = BeforeEach(func() {
 	renderArtifactReconciler.WatchNamespace = nsName
 	componentVersionReconciler.WatchNamespace = nsName
 	releaseBindingReconciler.WatchNamespace = nsName
-	registryBindingReconciler.WatchNamespace = nsName
 	targetReportReconciler.WatchNamespace = nsName
 	// Reset the fake deleter state for each test
 	fakeTagDeleter.reset()
@@ -253,7 +247,6 @@ var _ = AfterEach(func() {
 	renderArtifactReconciler.WatchNamespace = "cleanup-disabled"
 	componentVersionReconciler.WatchNamespace = "cleanup-disabled"
 	releaseBindingReconciler.WatchNamespace = "cleanup-disabled"
-	registryBindingReconciler.WatchNamespace = "cleanup-disabled"
 	targetReportReconciler.WatchNamespace = "cleanup-disabled"
 
 	// Clean up RenderTasks in the test namespace.
@@ -407,6 +400,5 @@ var _ = AfterEach(func() {
 	renderArtifactReconciler.WatchNamespace = ""
 	componentVersionReconciler.WatchNamespace = ""
 	releaseBindingReconciler.WatchNamespace = ""
-	registryBindingReconciler.WatchNamespace = ""
 	targetReportReconciler.WatchNamespace = ""
 })

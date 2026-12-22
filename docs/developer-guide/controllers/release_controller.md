@@ -27,14 +27,6 @@ flowchart TD
     Ctrl -->|writes status.effectiveUniqueName| Rel
 ```
 
-## Finalizers
-
-| Finalizer | On resource | Purpose |
-|---|---|---|
-| `solar.opendefense.cloud/release-finalizer` | Release | Allows the controller to observe deletion and run cleanup logic before the object is garbage-collected |
-
-On deletion, the controller removes `solar.opendefense.cloud/release-finalizer` from the Release, allowing it to be garbage-collected.
-
 The ComponentVersion a Release references cannot be deleted while the Release exists. The Release controller does not handle that itself, see [Deletion protection](../deletion-protection.md).
 
 ## Status Conditions
