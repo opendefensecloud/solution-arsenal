@@ -925,7 +925,8 @@ func (r *TargetReconciler) setResolvedBindings(ctx context.Context, target *sola
 
 // supersededBindings keeps only the newest binding of each controlling Profile. A Profile
 // replaces a binding by creating the new one before deleting the old, so for a moment the
-// Target sees both; only the replacement counts. The newest wins, ties go to the higher name.
+// Target sees both; only the replacement counts. A live binding beats a terminating one, then
+// the newest wins and ties go to the higher name.
 // Bindings not controlled by a Profile are all kept. An owner reference only names an
 // owner in the binding's own namespace, so bindings are grouped per namespace: a binding
 // in another namespace that claims the Profile's UID can't supersede the Profile's own.
@@ -936,7 +937,7 @@ func supersededBindings(bindings []solarv1alpha1.ReleaseBinding) ([]solarv1alpha
 		if !ok {
 			continue
 		}
-		if cur, ok := newest[key]; !ok || newerBinding(&bindings[i], cur) {
+		if cur, ok := newest[key]; !ok || supersedes(&bindings[i], cur) {
 			newest[key] = &bindings[i]
 		}
 	}
@@ -976,6 +977,16 @@ func controllingProfile(rb *solarv1alpha1.ReleaseBinding) (profileKey, bool) {
 	}
 
 	return profileKey{namespace: rb.Namespace, uid: owner.UID}, true
+}
+
+// supersedes reports whether a replaces b as its Profile's current binding: a live binding
+// beats a terminating one, otherwise the newer one wins.
+func supersedes(a, b *solarv1alpha1.ReleaseBinding) bool {
+	if aLive, bLive := a.DeletionTimestamp.IsZero(), b.DeletionTimestamp.IsZero(); aLive != bLive {
+		return aLive
+	}
+
+	return newerBinding(a, b)
 }
 
 // newerBinding reports whether a was created after b; a creation time tie goes to the

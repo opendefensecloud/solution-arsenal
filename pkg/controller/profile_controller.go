@@ -103,8 +103,9 @@ func grantsComponentVersionResource(grant *solarv1alpha1.ReferenceGrant) bool {
 // grants the Profile's namespace access to "targets".
 type ProfileReconciler struct {
 	client.Client
-	Scheme   *runtime.Scheme
-	Recorder events.EventRecorder
+	Scheme    *runtime.Scheme
+	Recorder  events.EventRecorder
+	APIReader client.Reader
 	// WatchNamespace restricts reconciliation to this namespace.
 	WatchNamespace string
 }
@@ -207,7 +208,7 @@ func (r *ProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// List existing ReleaseBindings owned by this Profile
 	allBindings := &solarv1alpha1.ReleaseBindingList{}
-	if err := r.List(ctx, allBindings, client.InNamespace(profile.Namespace)); err != nil {
+	if err := r.APIReader.List(ctx, allBindings, client.InNamespace(profile.Namespace)); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to list ReleaseBindings: %w", err)
 	}
 	existingBindings := &solarv1alpha1.ReleaseBindingList{}

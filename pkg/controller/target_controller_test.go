@@ -3364,6 +3364,15 @@ var _ = Describe("supersededBindings", func() {
 		Expect(superseded).To(BeEmpty())
 	})
 
+	It("prefers a live binding over a newer terminating one", func() {
+		live := binding("live", t0, profileOwner("a"))
+		terminating := binding("terminating", t0.Add(time.Second), profileOwner("a"))
+		terminating.DeletionTimestamp = new(metav1.NewTime(t0.Add(2 * time.Second)))
+
+		kept, _ := supersededBindings([]solarv1alpha1.ReleaseBinding{terminating, live})
+		Expect(names(kept)).To(Equal([]string{"live"}))
+	})
+
 	It("breaks a creation time tie by name", func() {
 		a := binding("a", t0, profileOwner("a"))
 		b := binding("b", t0, profileOwner("a"))
